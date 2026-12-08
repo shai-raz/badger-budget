@@ -21,6 +21,7 @@
         "test:debug": "node --inspect-brk -r tsconfig-paths/register -r ts-node/register node_modules/.bin/jest --runInBand",
         "check-types": "tsc --noEmit",
         "fx:backfill-conversions": "ts-node -r tsconfig-paths/register src/scripts/backfill-missing-conversions.ts",
+        "max:dryrun-compare": "ts-node -r tsconfig-paths/register src/scripts/max-mobile-dryrun/compare.ts",
         "prisma:generate": "prisma generate",
         "prisma:migrate": "prisma migrate dev",
         "prisma:studio": "prisma studio",
