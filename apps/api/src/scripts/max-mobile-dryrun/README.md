@@ -67,6 +67,15 @@ Run it against a restored backup in your local dev Postgres, not against the liv
 
 **The IBS-shaped variant should show close to zero likely duplicates and missing rows.** If it does, switching would be safe for your data. The counts section has no transaction details, so you can share it as is.
 
+## Probe: register without signing the phone app out
+
+Max allows one registered app device, so the scrape above signs the Max phone app out (it registers with `overrideRegistration: true`). `probe_override.py` asks Max to register a fresh device with `false` instead, and prints only Max's status codes, message and screen ids.
+
+1. Sign in to the Max phone app.
+2. Run `uv run apps/api/src/scripts/max-mobile-dryrun/probe_override.py`. If Max texts a code, enter it to finish registering, or leave it empty to stop there.
+3. Check whether the phone app is still signed in.
+4. If it registered, use the phone app as usual for a day, then check the probe's token still works: `uv run apps/api/src/scripts/max-mobile-dryrun/scrape_max.py --token-file ~/badger-max-dryrun/max-device-token-no-override.json`.
+
 ## Clean up
 
 ```bash
