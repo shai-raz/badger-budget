@@ -1,0 +1,14 @@
+{
+    "name": "max-bot-check",
+    "private": true,
+    "type": "module",
+    "license": "AGPL-3.0-only",
+    "description": "Which browser-automation setups get Max's bot challenge. Not part of the workspace.",
+    "dependencies": {
+        "patchright": "1.66.0",
+        "puppeteer-core": "24.43.1",
+        "puppeteer-extra": "3.3.6",
+        "puppeteer-extra-plugin-stealth": "2.11.2",
+        "rebrowser-puppeteer-core": "24.8.1"
+    }
+}
