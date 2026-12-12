@@ -27,17 +27,21 @@ We port that client to TypeScript in a new workspace package. Its output keeps t
 - **Pending charges:** there were none after Dec 3.
 - **Field-level equality of matched rows:** the run didn't compare category, memo or currency.
 - **Balances.**
-- **The Max phone app:** whether it signs out after Badger registers as a device.
+
+**Confirmed since:** Max allows one registered app device per account. Registering Badger signed the Max phone app out, and signing back in to the app takes the registration back. Nobody with installments can run the dry run, so installments stay unverified against real data.
 
 ## Decisions
 
 1. **New package `packages/scrapers`, named `@badger/scrapers`.** It holds browserless scrapers. Max is the first, and the layout lets more providers be added later.
 2. **The package is framework-free.** It has no Nest, no Prisma, no Badger error codes and no global state. bank-sync wraps it.
 3. **Its output contract is "what IBS returns for this provider"**, so the package owns the compatibility rules and tests them. The API maps that output into `ImportCandidate` the same way it maps IBS output.
-4. **One connection, two sources.** Connections stay `companyId: "max"`; users never choose a scraper. The order is fixed in code: the mobile API when the connection has a device token, IBS otherwise or as the fallback.
+4. **The person chooses the sync method; the app connection is opt-in.** Connections stay `companyId: "max"` and gain `syncMethod`:
+    - `website` (IBS) is the default;
+    - `app` (the mobile API) signs the person out of the Max phone app, so Badger never switches to it on its own, never uses it as a fallback for website connections, and states the sign-out before Max sends a code;
+    - with `app`, IBS is the fallback: the website doesn't affect the phone app.
 5. **One source per run.** Never merge rows from both sources in one run, and never import a partial mobile scrape.
 6. **Device registration (enrollment) happens only when a person asks for it** (flows A and B in the [design canvas](https://claude.ai/artifact/PLuZ6LfZmVTGrALJFSDN9b)). A sync never registers a device, because each registration sends an SMS and may sign the person's phone out.
-7. **The device token lives in the PIN-encrypted credentials blob**, next to the password. Nothing about it is stored in plaintext except a `deviceVerifiedAt` timestamp.
+7. **The device token lives in the PIN-encrypted credentials blob**, next to the password. Nothing about it is stored in plaintext except `syncMethod` and a `deviceVerifiedAt` timestamp.
 
 ## 1. Package design
 
@@ -227,21 +231,28 @@ completeMaxEnrollment(opts: { pendingState; otp; fetch?; logger?; signal? }): Pr
 
 **Source order for `max`** (a `ScraperSourcePlan`, unit-tested as a pure function):
 
-| Situation                                                                                           | Do                                                                                                                  |
-| --------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| `MAX_MOBILE_API=off` (kill switch env var, default on)                                              | IBS only                                                                                                            |
-| No device token in credentials                                                                      | IBS only                                                                                                            |
-| Mobile succeeds                                                                                     | Import it. Done                                                                                                     |
-| Mobile fails in `phase: "login"` with `INVALID_CREDENTIALS`, `ACCOUNT_BLOCKED` or `CHANGE_PASSWORD` | Fail with the mapped credential code. **No IBS**: a second failed login risks a lockout                             |
-| Mobile fails with `DEVICE_NOT_REGISTERED`                                                           | Clear `deviceVerifiedAt`, fail with `MAX_VERIFICATION_REQUIRED`. **No IBS**: we can't be sure the password was fine |
-| Mobile fails before Max answered C305 (`NETWORK`, `TIMEOUT`, HTTP 5xx on C391)                      | IBS                                                                                                                 |
-| Mobile fails in `phase: "fetch"` (login succeeded, so the password is good)                         | IBS                                                                                                                 |
-| IBS also fails                                                                                      | Fail with IBS's code, and log the mobile error next to it                                                           |
+| Situation                                                                                              | Do                                                                                                                  |
+| ------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------- |
+| `MAX_MOBILE_API=off` (kill switch env var, default on)                                                 | IBS only                                                                                                            |
+| `syncMethod` is `website`                                                                              | IBS only                                                                                                            |
+| `syncMethod` is `app` but no device token                                                              | IBS only; the row asks to verify                                                                                    |
+| Mobile succeeds                                                                                        | Import it. Done                                                                                                     |
+| Mobile fails in `phase: "login"` with `INVALID_CREDENTIALS`, `ACCOUNT_BLOCKED` or `CHANGE_PASSWORD`    | Fail with the mapped credential code. **No IBS**: a second failed login risks a lockout                             |
+| Mobile fails with `DEVICE_NOT_REGISTERED`                                                              | Clear `deviceVerifiedAt`, fail with `MAX_VERIFICATION_REQUIRED`. **No IBS**: we can't be sure the password was fine |
+| Max's answer shows the phone app took the registration back (once its RC is known, see Open questions) | Clear `deviceVerifiedAt` and run IBS in the same sync: that answer means the password was accepted                  |
+| Mobile fails before Max answered C305 (`NETWORK`, `TIMEOUT`, HTTP 5xx on C391)                         | IBS                                                                                                                 |
+| Mobile fails in `phase: "fetch"` (login succeeded, so the password is good)                            | IBS                                                                                                                 |
+| IBS also fails                                                                                         | Fail with IBS's code, and log the mobile error next to it                                                           |
+
+**Switching source**
+
+- The first successful run from a source other than the connection's last successful one skips rows dated on or before that last success, and logs how many. This stops installment or pending rows whose ID or date differs between sources from importing twice when a person switches method. The cost: a late-posted charge in that window can be missed, once.
 
 **Recording and error codes**
 
 - Add a `ScraperJob.source` column (`"ibs" | "maxMobile"`) and a nullable `fallbackFrom` text column, holding the mobile error code when IBS ran as fallback. Show both in sync history only if cheap; the logs matter more.
 - New codes in `SYNC_ERROR_CODES` (`packages/shared-data/src/sync-errors.ts`):
+    - `BOT_CHALLENGE`: IBS hit Max's Radware challenge. Detect it from the failed page (its URL is on `validate.perfdrive.com`, or the challenge markup) in `runAttempt`, where the page is still open; it drives the "switch method" suggestion;
     - `MAX_VERIFICATION_REQUIRED`, `PROVIDER_RESPONSE_CHANGED` (from `UNEXPECTED_RESPONSE`, `INSTALLMENT_UNREADABLE`, `MONTH_FAILED`, `APP_VERSION_REJECTED`);
     - map `NETWORK` and `TIMEOUT` to `TIMEOUT`;
     - add web copy for each; `syncErrors.ts` must stay total.
@@ -262,7 +273,8 @@ completeMaxEnrollment(opts: { pendingState; otp; fetch?; logger?; signal? }): Pr
 - Add `ScraperConnection.deviceVerifiedAt` (nullable timestamp, plaintext, not secret):
     - set on successful enrollment;
     - cleared when the token is dropped or Max rejects the device;
-    - exposed on the connection response as `needsVerification` (`companyId === "max" && !deviceVerifiedAt && MAX_MOBILE_API on`), which drives the banner.
+    - exposed on the connection response as `needsVerification` (`syncMethod === "app" && !deviceVerifiedAt && MAX_MOBILE_API on`), which drives the banner.
+- `syncMethod` is plaintext on `ScraperConnection` (default `website`). Switching to `app` happens only through `verify/complete`; switching back to `website` keeps the token, so switching again needs no new SMS while Max still accepts it.
 - Never return the token to the client or put it in logs, errors, debug artifacts or `ScraperJob.error`.
 
 ## 4. Verification endpoints
@@ -285,12 +297,12 @@ completeMaxEnrollment(opts: { pendingState; otp; fetch?; logger?; signal? }): Pr
 
 Implement flows A and B from the [design canvas](https://claude.ai/artifact/PLuZ6LfZmVTGrALJFSDN9b); option C is out of scope.
 
-- **B (any unverified Max connection):**
-    - a "Max needs a one-time code" strip in the connection row, where `FailureStrip` sits, shown when `needsVerification`;
-    - **Verify Max** opens the "before the code is sent" step: unlock (passkey, or PIN) and **Text me a code** call `verify/start`;
-    - then the code step: 6 boxes with `autocomplete="one-time-code"` and `inputmode="numeric"`, plus resend with a countdown from `resendAvailableAt`; **Verify** calls `verify/complete`;
-    - on mobile it's a bottom sheet, on desktop a dialog.
-- **A (new Max connection):** step 2 of the add-connection dialog. The connection is created in step 1. If the person leaves at step 2, the connection stays and shows B's strip.
+- **A (new Max connection):** the add dialog gets a sync method step between login and code. **Max website** is selected by default and saves the connection. **Max app connection** shows the sign-out warning, and **Text me a code** (after unlock) leads to the code step. The connection is created in step 1, so leaving at step 3 keeps it on the website method.
+- **B (existing connection):**
+    - **Edit connection** gets the same sync method choice; choosing the app connection runs the same unlock, text and code steps;
+    - the row's strip suggests **Switch method** when the last sync failed with `BOT_CHALLENGE`, and says **Max app connection ended** (with **Verify again** and **Use website**) when `syncMethod` is `app` and `needsVerification` is true;
+    - the code step: 6 boxes with `autocomplete="one-time-code"` and `inputmode="numeric"`, plus resend with a countdown from `resendAvailableAt`;
+    - on mobile these are bottom sheets, on desktop dialogs.
 - After success, if `autoSyncNeedsRegrant`, show how to turn auto-sync back on.
 - Follow `apps/web/DESIGN.md`. All copy is draft. Add Vitest coverage for the code input and the step state machine.
 
@@ -304,12 +316,12 @@ PR titles are Conventional Commits with no stack position; link the PRs in each 
     - Count pending rows and installment rows.
     - Run it twice in `scrape_max.py`, with `Lang: "he"` and `"en"`, to see which one gives IBS's text.
     - Run it within a day of a new card purchase, so a pending row exists.
-    - Ask a Max user with installments (the Discord reporter) to run it too.
+    - Run `probe_override.py` (registering with `overrideRegistration: false`) while the phone app is signed in. If Max lets both stay signed in, the sign-out warning and the "app connection ended" state may go away: update this plan.
     - Record the answers here. Also try a deliberately wrong OTP once, to learn Max's retry and expiry behaviour.
 1. **`feat(scrapers): add browserless Max client`**: the package, the client, mapping, guards and tests, the Dockerfile and `AGENTS.md` lines, `NOTICE`. No consumer yet.
 2. **`feat(bank-sync): sync Max through its mobile API with IBS as fallback`**:
     - runners, source plan, mapping helper;
-    - `source`/`fallbackFrom`/`deviceVerifiedAt` migration;
+    - `source`/`fallbackFrom`/`syncMethod`/`deviceVerifiedAt` migration;
     - new error codes and web copy;
     - token-preserving `updateConnection`, balance-only rule, kill switch;
     - `apps/api/changelog.json` entry;
@@ -346,22 +358,22 @@ API (Jest, `PrismaService` mocked as usual):
 
 ## 8. Risks
 
-| Risk                                                    | Effect                                                                | Mitigation                                                                                                                                                             |
-| ------------------------------------------------------- | --------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Installment number can't be read (text format, `Lang`)  | One duplicate, then later payments missing: spending silently too low | `INSTALLMENT_UNREADABLE` fails the scrape; Phase 0 with a user who has installments                                                                                    |
-| Installment ID/date rules differ from IBS's stored rows | Each payment in the overlap imported twice, once                      | Mirror IBS `max.ts` rule by rule, with tests; Phase 0 with installments. Duplicates are visible and deletable; existing rows are never changed (import is insert-only) |
-| Pending row gets a different ID from its settled row    | Charge counted twice                                                  | Mirror IBS on `ListApprovals`; Phase 0 with a fresh purchase                                                                                                           |
-| Category or description text differs (`Lang`)           | New categories auto-created, rules stop matching                      | Phase 0 field-diff counts; pick the matching `Lang`                                                                                                                    |
-| A second failed login (mobile then IBS)                 | Account lockout                                                       | No IBS fallback after any C305 failure; credential codes are never retried (existing rule)                                                                             |
-| A sync sending SMS codes                                | Spam, a phone app signed out without warning                          | Enrollment only from the verify endpoints, never from `scrapeMax`; tested                                                                                              |
-| Registration signs the person's Max phone app out       | Annoyance on every (re-)verification                                  | Unconfirmed: check the phone app after a verification. The warning note stays in the UI until we know                                                                  |
-| Unused card becomes an account                          | Empty "9711" account                                                  | Balance-only cards never create accounts                                                                                                                               |
-| Max returns errors for a real month                     | Missing rows                                                          | `MONTH_FAILED` fails the run; each sync re-scrapes the full lookback window, so a later good run fills the gap                                                         |
-| Max rejects the old app version, or changes the API     | Max sync fails                                                        | `APP_VERSION_REJECTED`/`PROVIDER_RESPONSE_CHANGED`, configurable version, IBS fallback, `MAX_MOBILE_API=off` kill switch                                               |
-| Device token leaks                                      | Account access without the SMS check (with the password)              | Only inside the PIN-encrypted blob and the auto-sync copy; never logged or returned; covered by the hygiene test                                                       |
-| Token silently dropped on a credential edit             | Back to IBS without notice                                            | Merge in `updateConnection`, tested; `deviceVerifiedAt` drives the banner                                                                                              |
-| Auto-sync copy deleted on verification                  | Scheduled Max syncs stop                                              | `autoSyncNeedsRegrant` in the response and UI                                                                                                                          |
-| Licence                                                 | Apache-2.0 terms                                                      | `NOTICE` and change statement (see Licensing)                                                                                                                          |
+| Risk                                                          | Effect                                                                | Mitigation                                                                                                                                                                             |
+| ------------------------------------------------------------- | --------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Installment number can't be read (text format, `Lang`)        | One duplicate, then later payments missing: spending silently too low | `INSTALLMENT_UNREADABLE` fails the scrape. No real installment data to test with                                                                                                       |
+| Installment ID/date rules differ from IBS's stored rows       | Each payment in the overlap imported twice, once                      | Mirror IBS `max.ts` rule by rule, with tests; the source-switch guard skips the overlap. Duplicates are visible and deletable; existing rows are never changed (import is insert-only) |
+| Pending row gets a different ID from its settled row          | Charge counted twice                                                  | Mirror IBS on `ListApprovals`; Phase 0 with a fresh purchase                                                                                                                           |
+| Category or description text differs (`Lang`)                 | New categories auto-created, rules stop matching                      | Phase 0 field-diff counts; pick the matching `Lang`                                                                                                                                    |
+| A second failed login (mobile then IBS)                       | Account lockout                                                       | No IBS fallback after any C305 failure; credential codes are never retried (existing rule)                                                                                             |
+| A sync sending SMS codes                                      | Spam, a phone app signed out without warning                          | Enrollment only from the verify endpoints, never from `scrapeMax`; tested                                                                                                              |
+| Registration signs the person's Max phone app out (confirmed) | Badger and the phone app can't both be signed in                      | App connection is opt-in, the sign-out is stated before any SMS, and the row says when the phone app took over; `probe_override.py` checks for a way around it                         |
+| Unused card becomes an account                                | Empty "9711" account                                                  | Balance-only cards never create accounts                                                                                                                                               |
+| Max returns errors for a real month                           | Missing rows                                                          | `MONTH_FAILED` fails the run; each sync re-scrapes the full lookback window, so a later good run fills the gap                                                                         |
+| Max rejects the old app version, or changes the API           | Max sync fails                                                        | `APP_VERSION_REJECTED`/`PROVIDER_RESPONSE_CHANGED`, configurable version, IBS fallback, `MAX_MOBILE_API=off` kill switch                                                               |
+| Device token leaks                                            | Account access without the SMS check (with the password)              | Only inside the PIN-encrypted blob and the auto-sync copy; never logged or returned; covered by the hygiene test                                                                       |
+| Token silently dropped on a credential edit                   | Back to IBS without notice                                            | Merge in `updateConnection`, tested; `deviceVerifiedAt` drives the banner                                                                                                              |
+| Auto-sync copy deleted on verification                        | Scheduled Max syncs stop                                              | `autoSyncNeedsRegrant` in the response and UI                                                                                                                                          |
+| Licence                                                       | Apache-2.0 terms                                                      | `NOTICE` and change statement (see Licensing)                                                                                                                                          |
 
 ## Open questions (answer in Phase 0, then update this file)
 
@@ -370,4 +382,5 @@ API (Jest, `PrismaService` mocked as usual):
 - How does IBS type `קרדיט` plans, and do they carry payment numbers?
 - Can a wrong OTP be retried in the same session, and when does the session expire?
 - What RC does C305 return for a device Max no longer recognises? (Logged by the `DEVICE_NOT_REGISTERED` path once it happens.)
-- Does verifying sign out the Max phone app?
+- Can Badger register without taking over the phone app (`probe_override.py`)?
+- What does C305 return when the phone app has taken the registration back?
