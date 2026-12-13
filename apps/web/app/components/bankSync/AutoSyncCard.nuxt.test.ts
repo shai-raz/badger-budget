@@ -45,7 +45,7 @@ const status = (overrides: Partial<IAutoSyncStatus> = {}): IAutoSyncStatus =>
         deviceLabel: "Chrome on Windows",
         pushSubscriptionId: "sub-1",
         durationDays: 30,
-        expiresAt: "2026-12-12T00:00:00.000Z",
+        expiresAt: daysFromNow(30),
         nextRunAt: "2026-11-12T13:00:00.000Z",
         lastRunAt: null,
         missedRuns: 0,
