@@ -50,7 +50,7 @@
         "class-transformer": "^0.5.1",
         "class-validator": "^0.14.1",
         "google-auth-library": "^10.5.0",
-        "israeli-bank-scrapers": "github:shai-raz/israeli-bank-scrapers#9342029065196cdbe54e332c5424877bede7d685",
+        "israeli-bank-scrapers": "github:shai-raz/israeli-bank-scrapers#28a5db08494c11f9e57f52e381e1f84a82c2b5d6",
         "passport": "^0.7.0",
         "passport-google-oauth20": "^2.0.0",
         "passport-jwt": "^4.0.1",
