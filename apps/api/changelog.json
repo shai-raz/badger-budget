@@ -1,6 +1,26 @@
 {
     "releases": [
         {
+            "version": "0.20.2",
+            "date": "2026-12-13",
+            "items": [
+                {
+                    "type": "chore",
+                    "scope": null,
+                    "breaking": false,
+                    "subject": "rewrite README to be shorter and more welcoming",
+                    "pr": 161
+                },
+                {
+                    "type": "fix",
+                    "scope": "bank-sync",
+                    "breaking": false,
+                    "subject": "update israeli-bank-scrapers fork to upstream v6.13.3",
+                    "pr": 162
+                }
+            ]
+        },
+        {
             "version": "0.20.1",
             "date": "2026-11-19",
             "items": [
