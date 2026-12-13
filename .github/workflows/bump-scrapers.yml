@@ -1,0 +1,122 @@
+# Opens a pull request that moves the israeli-bank-scrapers pin in apps/api/package.json to a newer commit of the fork.
+# The fork's "Notify Badger" workflow triggers it on every push to the fork's master; run it by hand to catch up to the
+# fork's master. A newer bump closes the older open one.
+#
+# Needs the BADGER_BOT_TOKEN secret: a fine-grained token for this repository with Contents and Pull requests set to
+# read and write. Pull requests opened with the default GITHUB_TOKEN don't run CI. The payload goes in through env,
+# never into the script.
+
+name: Bump scrapers fork
+
+on:
+    repository_dispatch:
+        types: [scrapers-updated]
+    workflow_dispatch:
+
+permissions:
+    contents: read
+
+concurrency:
+    group: bump-scrapers
+
+jobs:
+    bump:
+        name: Bump scrapers fork
+        runs-on: ubuntu-latest
+        env:
+            FORK: shai-raz/israeli-bank-scrapers
+            GH_TOKEN: ${{ secrets.BADGER_BOT_TOKEN }}
+        steps:
+            - uses: actions/checkout@v4
+              with:
+                  token: ${{ secrets.BADGER_BOT_TOKEN }}
+
+            - name: Pick the fork commit
+              id: target
+              env:
+                  PAYLOAD_SHA: ${{ github.event.client_payload.sha }}
+                  PAYLOAD_VERSION: ${{ github.event.client_payload.upstream_version }}
+              run: |
+                  skip() { echo "$1"; echo "skip=true" >> "$GITHUB_OUTPUT"; exit 0; }
+                  sha=${PAYLOAD_SHA:-$(gh api "repos/$FORK/commits/master" --jq .sha)}
+                  if [[ ! "$sha" =~ ^[0-9a-f]{40}$ ]]; then
+                      echo "::error::Not a full commit SHA: $sha"
+                      exit 1
+                  fi
+                  current=$(grep -oE 'israeli-bank-scrapers#[0-9a-f]{40}' apps/api/package.json | cut -d'#' -f2)
+                  if [ -z "$current" ]; then
+                      echo "::error::No israeli-bank-scrapers commit pin found in apps/api/package.json"
+                      exit 1
+                  fi
+                  [ "$sha" = "$current" ] && skip "Already pinned to $sha."
+                  # Only a commit on the fork's master, and only forward.
+                  on_master=$(gh api "repos/$FORK/compare/$sha...master" --jq .status)
+                  [[ "$on_master" == "ahead" || "$on_master" == "identical" ]] || skip "$sha is not on the fork's master."
+                  newer=$(gh api "repos/$FORK/compare/$current...$sha" --jq .status)
+                  [ "$newer" = "ahead" ] || skip "$sha is not newer than the current pin $current."
+                  branch="deps/israeli-bank-scrapers-${sha:0:7}"
+                  prs=$(gh api "repos/$GITHUB_REPOSITORY/pulls?state=all&head=$GITHUB_REPOSITORY_OWNER:$branch" --jq length)
+                  [ "$prs" -gt 0 ] && skip "A pull request for $sha already exists."
+                  version=""
+                  [[ "$PAYLOAD_VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] && version=" (upstream $PAYLOAD_VERSION)"
+                  {
+                      echo "sha=$sha"
+                      echo "current=$current"
+                      echo "branch=$branch"
+                      echo "title=fix(bank-sync): update israeli-bank-scrapers fork to ${sha:0:7}$version"
+                  } >> "$GITHUB_OUTPUT"
+
+            # Reads the pnpm version from `packageManager` in package.json.
+            - uses: pnpm/action-setup@v4
+              if: steps.target.outputs.skip != 'true'
+
+            - uses: actions/setup-node@v4
+              if: steps.target.outputs.skip != 'true'
+              with:
+                  node-version-file: .node-version
+                  cache: pnpm
+
+            # --lockfile-only resolves the new commit without installing anything, so the fork's `prepare` build doesn't
+            # run here. CI on the pull request installs and builds it.
+            - name: Update the pin and the lockfile
+              if: steps.target.outputs.skip != 'true'
+              env:
+                  SHA: ${{ steps.target.outputs.sha }}
+                  CURRENT: ${{ steps.target.outputs.current }}
+              run: |
+                  sed -i "s/israeli-bank-scrapers#$CURRENT/israeli-bank-scrapers#$SHA/" apps/api/package.json
+                  pnpm install --lockfile-only --ignore-scripts
+                  git diff --stat
+
+            - name: Open the pull request
+              if: steps.target.outputs.skip != 'true'
+              env:
+                  SHA: ${{ steps.target.outputs.sha }}
+                  CURRENT: ${{ steps.target.outputs.current }}
+                  BRANCH: ${{ steps.target.outputs.branch }}
+                  TITLE: ${{ steps.target.outputs.title }}
+              run: |
+                  git config user.name 'github-actions[bot]'
+                  git config user.email '41898283+github-actions[bot]@users.noreply.github.com'
+                  git switch -c "$BRANCH"
+                  git commit -qam "$TITLE"
+                  git push origin "$BRANCH"
+                  body="$RUNNER_TEMP/body.md"
+                  {
+                      echo "Moves the \`israeli-bank-scrapers\` pin from \`${CURRENT:0:7}\` to [\`${SHA:0:7}\`](https://github.com/$FORK/commit/$SHA), the fork's latest master. The lockfile was updated with \`pnpm install --lockfile-only\`; CI on this pull request installs and builds the new commit."
+                      echo
+                      echo "## Fork changes"
+                      echo
+                      echo "[Full comparison](https://github.com/$FORK/compare/$CURRENT...$SHA). Newest first, at most 40:"
+                      echo
+                      # shellcheck disable=SC2016 # A jq filter, not shell: it writes Markdown code spans.
+                      gh api "repos/$FORK/compare/$CURRENT...$SHA" \
+                          --jq '.commits | reverse | .[:40][] | "- `\(.sha[0:7])` \(.commit.message | split("\n")[0] | gsub("#"; "\\#"))"'
+                  } > "$body"
+                  url=$(gh pr create --base main --head "$BRANCH" --title "$TITLE" --body-file "$body")
+                  echo "Opened $url"
+                  gh pr list --state open --json number,headRefName \
+                      --jq '.[] | select((.headRefName | startswith("deps/israeli-bank-scrapers-")) and .headRefName != env.BRANCH) | .number' |
+                      while read -r n; do
+                          gh pr close "$n" --delete-branch --comment "Superseded by $url."
+                      done
