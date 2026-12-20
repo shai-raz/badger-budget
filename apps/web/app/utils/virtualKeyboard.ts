@@ -39,13 +39,12 @@ export function visualViewportKeyboardHeight(innerHeight: number, vv: VisualView
  * Distance in layout pixels from the bottom of the visual viewport to the bottom of the layout viewport,
  * i.e. how far a bottom-anchored element must be lifted to clear the keyboard. Includes `offsetTop`
  * (iOS pans the visual viewport), so it holds zoomed or not. Only meaningful while the keyboard is open;
- * use {@link visualViewportKeyboardHeight} to detect it. 0 when under {@link KEYBOARD_THRESHOLD_PX} or
- * `visualViewport` is missing.
+ * use {@link visualViewportKeyboardHeight} to detect it. Not thresholded: a real lift under
+ * {@link KEYBOARD_THRESHOLD_PX} (iOS panning) still has to clear the keyboard. 0 when `visualViewport` is missing.
  */
 export function visualViewportOverlap(innerHeight: number, vv: VisualViewportLike | null | undefined): number {
     if (!vv) return 0;
-    const overlap = Math.max(0, Math.round(innerHeight - vv.height - vv.offsetTop));
-    return overlap < KEYBOARD_THRESHOLD_PX ? 0 : overlap;
+    return Math.max(0, Math.round(innerHeight - vv.height - vv.offsetTop));
 }
 
 /**

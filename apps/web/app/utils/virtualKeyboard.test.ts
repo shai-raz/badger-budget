@@ -20,8 +20,8 @@ describe("visualViewportOverlap", () => {
         expect(visualViewportOverlap(800, { height: 500, offsetTop: 0 })).toBe(300);
     });
 
-    it("ignores a gap of 79px and reports 80px", () => {
-        expect(visualViewportOverlap(800, { height: 721, offsetTop: 0 })).toBe(0);
+    it("reports a lift under the threshold, so the sheet still clears the keyboard", () => {
+        expect(visualViewportOverlap(800, { height: 721, offsetTop: 0 })).toBe(79);
         expect(visualViewportOverlap(800, { height: 720, offsetTop: 0 })).toBe(80);
     });
 
@@ -33,7 +33,8 @@ describe("visualViewportOverlap", () => {
     it("subtracts offsetTop (iOS scrolls the visual viewport)", () => {
         expect(visualViewportOverlap(800, { height: 400, offsetTop: 100 })).toBe(300);
         expect(visualViewportOverlap(800, { height: 500, offsetTop: 220 })).toBe(80);
-        expect(visualViewportOverlap(800, { height: 500, offsetTop: 221 })).toBe(0);
+        expect(visualViewportOverlap(800, { height: 500, offsetTop: 221 })).toBe(79);
+        expect(visualViewportOverlap(800, { height: 500, offsetTop: 300 })).toBe(0);
     });
 
     it("never returns a negative value when the visual viewport is taller", () => {
