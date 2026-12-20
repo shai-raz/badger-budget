@@ -28,6 +28,7 @@ const props = withDefaults(defineProps<Props>(), {
 
 const modelValue = defineModel<string | null>();
 const pendingName = defineModel<string | null>("pendingName", { default: null });
+const isDesktop = useIsDesktop();
 const filterText = ref("");
 
 const { options, isLoading } = useSelectableCategories(
@@ -81,6 +82,7 @@ const optionPt = {
 
 <template>
     <Select
+        v-if="isDesktop"
         v-model="selectValue"
         :options="selectOptions"
         option-label="name"
@@ -152,4 +154,16 @@ const optionPt = {
             </div>
         </template>
     </Select>
+    <CategoriesCategorySheetField
+        v-else
+        v-model="modelValue"
+        v-model:pending-name="pendingName"
+        :exclude-id="excludeId"
+        :keep-id="keepId"
+        :placeholder="placeholder"
+        :creatable="creatable"
+        :pending-color="pendingColor"
+        :pending-icon="pendingIcon"
+        :loading="loading"
+    />
 </template>
