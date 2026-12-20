@@ -13,6 +13,7 @@ import BankSyncSyncRunDialog from "~/components/bankSync/SyncRunDialog.vue";
 import BankSyncSyncResultToast from "~/components/bankSync/SyncResultToast.vue";
 import BankSyncScraperConnectionModal from "~/components/bankSync/ScraperConnectionModal.vue";
 import CashFollowupToast from "~/components/transactions/CashFollowupToast.vue";
+import CategoryUndoToast from "~/components/transactions/CategoryUndoToast.vue";
 import UpgradeToast from "~/components/layout/UpgradeToast.vue";
 import ReimbursementPickerDialog from "~/components/transactions/ReimbursementPickerDialog.vue";
 
@@ -74,6 +75,7 @@ useHead({ bodyAttrs: { class: "app-layout-body" } });
                     <slot />
                     <Toast :breakpoints="toastBreakpoints" />
                     <CashFollowupToast />
+                    <CategoryUndoToast />
                     <BankSyncSyncResultToast />
                     <UpgradeToast />
                     <!-- PrimeVue takes reject props per confirm.require call, so the text Cancel style lives here once (matches FormDialog). -->
