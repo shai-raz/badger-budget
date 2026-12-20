@@ -4,6 +4,7 @@ import { DEFAULT_CATEGORY_AVATAR_ICON, UNCATEGORIZED_CATEGORY } from "@badger/sh
 import { formatDate, transactionSign } from "./formatters";
 import { formatCurrency } from "~/utils/currency";
 import { normalizeHex } from "~/utils/color";
+import { editConstraintsFor } from "~/utils/transactionForm";
 import { displayAmount, incomeRemainderLine, reimbursementSubLine, rowAmountClass } from "~/utils/reimbursement";
 
 interface Props {
@@ -27,6 +28,14 @@ interface Props {
     showPill?: boolean;
     /** Whether to render the overflow (actions) button. Defaults to true. */
     showMenu?: boolean;
+    /**
+     * Turns the category avatar into a button that emits `categoryClick` so the
+     * host can open a quick category picker. Locked categories (bank-owned or
+     * transfer mirrors) keep the plain avatar. Defaults to false.
+     */
+    quickCategory?: boolean;
+    /** Draws the open-state ring on the category avatar while its picker is open. Defaults to false. */
+    categoryPickerOpen?: boolean;
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -34,11 +43,14 @@ const props = withDefaults(defineProps<Props>(), {
     subLine: "date-account",
     showPill: true,
     showMenu: true,
+    quickCategory: false,
+    categoryPickerOpen: false,
 });
 
 const emit = defineEmits<{
     click: [transaction: ITransactionResponse];
     menuToggle: [payload: { transaction: ITransactionResponse; event: Event }];
+    categoryClick: [payload: { transaction: ITransactionResponse; event: Event }];
 }>();
 
 const category = computed(() => props.transaction.category);
@@ -46,6 +58,9 @@ const categoryColor = computed(() => normalizeHex(category.value?.color) ?? UNCA
 const categoryName = computed(() => category.value?.name || UNCATEGORIZED_CATEGORY.name);
 const reimbursementLine = computed(() => reimbursementSubLine(props.transaction));
 const remainderLine = computed(() => incomeRemainderLine(props.transaction));
+const canQuickChangeCategory = computed(
+    () => props.quickCategory && !editConstraintsFor(props.transaction).locked.has("categoryId"),
+);
 
 const handleRowClick = () => {
     if (props.clickable) {
@@ -72,8 +87,38 @@ const handleMenuToggle = (event: Event) => {
         @keydown.enter.prevent="handleRowClick"
         @keydown.space.prevent="handleRowClick"
     >
-        <!-- Category-tinted avatar (36px mobile, 40px desktop) -->
+        <!-- Category-tinted avatar (36px mobile, 40px desktop). With quickCategory it is also the
+             button that opens the quick category picker; its click stops here so the row doesn't navigate. -->
+        <button
+            v-if="canQuickChangeCategory"
+            type="button"
+            class="group relative shrink-0 rounded-full outline-none transition-shadow hover:ring-2 hover:ring-primary focus-visible:ring-2 focus-visible:ring-primary"
+            :class="
+                categoryPickerOpen
+                    ? 'ring-2 ring-primary ring-offset-2 ring-offset-surface-0 dark:ring-offset-surface-900'
+                    : ''
+            "
+            :aria-label="`Change category: ${categoryName}`"
+            aria-haspopup="dialog"
+            :aria-expanded="categoryPickerOpen"
+            @click.stop="emit('categoryClick', { transaction, event: $event })"
+            @keydown.enter.stop
+            @keydown.space.stop
+        >
+            <SharedEntityAvatar
+                :icon="category?.icon"
+                :color="categoryColor"
+                :fallback="DEFAULT_CATEGORY_AVATAR_ICON"
+            />
+            <span
+                aria-hidden="true"
+                class="absolute -bottom-0.5 -right-0.5 flex h-4 w-4 items-center justify-center rounded-full border border-surface-200 bg-surface-0 opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100 dark:border-surface-700 dark:bg-surface-900"
+            >
+                <i class="pi pi-chevron-down text-[8px] text-muted-color"></i>
+            </span>
+        </button>
         <SharedEntityAvatar
+            v-else
             :icon="category?.icon"
             :color="categoryColor"
             :fallback="DEFAULT_CATEGORY_AVATAR_ICON"
