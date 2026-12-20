@@ -27,6 +27,11 @@ let shownPanel: HTMLElement | null = null;
 
 const activeTransactionId = computed(() => (popoverOpen.value || sheetOpen.value ? (current.value?.id ?? null) : null));
 
+// PrimeVue takes its outside-click target from the event's currentTarget, which the browser clears once the event
+// has dispatched. A deferred show therefore passes the anchor through this stand-in, or the click that opened it
+// reads as outside and closes it straight away.
+const anchorEvent = (anchor: HTMLElement) => ({ currentTarget: anchor }) as unknown as Event;
+
 function open(event: Event, tx: ITransactionResponse) {
     if (isDesktop.value) {
         if (popoverOpen.value) {
@@ -36,7 +41,8 @@ function open(event: Event, tx: ITransactionResponse) {
             // Re-anchor on the next tick, once the popover has finished hiding for the previous row.
             current.value = tx;
             anchorEl = event.currentTarget as HTMLElement;
-            nextTick(() => popover.value?.show(event, anchorEl));
+            const anchor = anchorEl;
+            nextTick(() => popover.value?.show(anchorEvent(anchor), anchor));
             return;
         }
         current.value = tx;
