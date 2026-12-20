@@ -22,13 +22,18 @@ const NON_TEXT_INPUT_TYPES = new Set([
  * Pixels of the layout viewport covered by the visual viewport, i.e. the
  * on-screen keyboard on iOS and on Android when it overlays the page. 0 when
  * the gap is under {@link KEYBOARD_THRESHOLD_PX} or `visualViewport` is missing.
+ *
+ * Pinch-zoom shrinks `visualViewport` to `innerHeight / scale` without any
+ * keyboard, so the visible height is taken as `innerHeight / scale` and only
+ * the gap beyond that counts.
  */
 export function visualViewportOverlap(
     innerHeight: number,
-    vv: { height: number; offsetTop: number } | null | undefined,
+    vv: { height: number; offsetTop: number; scale?: number } | null | undefined,
 ): number {
     if (!vv) return 0;
-    const overlap = Math.max(0, Math.round(innerHeight - vv.height - vv.offsetTop));
+    const scale = vv.scale && vv.scale > 0 ? vv.scale : 1;
+    const overlap = Math.max(0, Math.round(innerHeight / scale - vv.height - vv.offsetTop));
     return overlap < KEYBOARD_THRESHOLD_PX ? 0 : overlap;
 }
 

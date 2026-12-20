@@ -39,6 +39,21 @@ describe("visualViewportOverlap", () => {
         expect(visualViewportOverlap(800, { height: 900, offsetTop: 0 })).toBe(0);
     });
 
+    it("reports 0 for pinch-zoom without a keyboard (visual viewport is innerHeight / scale)", () => {
+        expect(visualViewportOverlap(800, { height: 400, offsetTop: 0, scale: 2 })).toBe(0);
+        expect(visualViewportOverlap(800, { height: 160, offsetTop: 0, scale: 5 })).toBe(0);
+    });
+
+    it("measures the keyboard in layout pixels while zoomed", () => {
+        // Keyboard covers 300 screen px at scale 2, i.e. 150 layout px of the 400px visible area.
+        expect(visualViewportOverlap(800, { height: 250, offsetTop: 0, scale: 2 })).toBe(150);
+    });
+
+    it("treats a missing or non-positive scale as 1", () => {
+        expect(visualViewportOverlap(800, { height: 500, offsetTop: 0, scale: 0 })).toBe(300);
+        expect(visualViewportOverlap(800, { height: 500, offsetTop: 0, scale: undefined })).toBe(300);
+    });
+
     it("rounds fractional overlaps", () => {
         expect(visualViewportOverlap(800, { height: 499.6, offsetTop: 0 })).toBe(300);
     });

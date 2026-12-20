@@ -2,7 +2,7 @@ import { type EffectScope, effectScope } from "vue";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { useVirtualKeyboard } from "./useVirtualKeyboard";
 
-type FakeVisualViewport = EventTarget & { height: number; offsetTop: number };
+type FakeVisualViewport = EventTarget & { height: number; offsetTop: number; scale: number };
 
 let vv: FakeVisualViewport;
 let scope: EffectScope | undefined;
@@ -22,7 +22,7 @@ function mount() {
 }
 
 beforeEach(() => {
-    vv = Object.assign(new EventTarget(), { height: 800, offsetTop: 0 });
+    vv = Object.assign(new EventTarget(), { height: 800, offsetTop: 0, scale: 1 });
     setVisualViewport(vv);
     Object.defineProperty(window, "innerWidth", { configurable: true, value: 375 });
     setInnerHeight(800);
@@ -81,15 +81,48 @@ describe("useVirtualKeyboard", () => {
         expect(kb.overlap.value).toBe(0);
     });
 
+    it("re-baselines on rotation, so a height change with a focused field is not a keyboard", () => {
+        const kb = mount();
+
+        input = document.createElement("input");
+        input.type = "text";
+        document.body.appendChild(input);
+        input.focus();
+
+        // Rotation changes width and height together; the new height is the keyboard-free baseline.
+        Object.defineProperty(window, "innerWidth", { configurable: true, value: 667 });
+        setInnerHeight(500);
+        vv.height = 500;
+        window.dispatchEvent(new Event("resize"));
+
+        expect(kb.isOpen.value).toBe(false);
+        expect(kb.height.value).toBe(0);
+    });
+
     it("stops reacting to resize events once its scope is stopped", () => {
         const kb = mount();
+
+        input = document.createElement("input");
+        input.type = "text";
+        document.body.appendChild(input);
+        input.focus();
         scope?.stop();
         scope = undefined;
 
         vv.height = 500;
         vv.dispatchEvent(new Event("resize"));
+        setInnerHeight(500);
+        window.dispatchEvent(new Event("resize"));
 
         expect(kb.isOpen.value).toBe(false);
         expect(kb.height.value).toBe(0);
+    });
+
+    it("sees a zoomed-in visual viewport as no keyboard", () => {
+        const kb = mount();
+        vv.scale = 2;
+        vv.height = 400;
+        vv.dispatchEvent(new Event("resize"));
+        expect(kb.isOpen.value).toBe(false);
     });
 });
