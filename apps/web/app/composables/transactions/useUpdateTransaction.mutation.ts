@@ -1,6 +1,8 @@
-import { useQueryClient, type InfiniteData } from "@tanstack/vue-query";
+import { useQueryClient, type InfiniteData, type QueryClient } from "@tanstack/vue-query";
 import type {
+    Category,
     IUpdateTransaction,
+    ICategoryResponse,
     ITransactionListParams,
     ITransactionResponse,
     PaginatedResponse,
@@ -18,6 +20,24 @@ function hasId(v: unknown): v is { id: string } {
     return typeof v === "object" && v !== null && "id" in v && typeof v.id === "string";
 }
 
+/**
+ * Resolves a category id against the cached `["categories"]` list, shaped as a
+ * transaction row's `category`. Undefined when the id is not cached, so the
+ * caller keeps the row's previous category rather than flashing Uncategorized.
+ */
+function resolveCategory(queryClient: QueryClient, categoryId: string): ICategoryResponse | undefined {
+    const found = queryClient.getQueryData<Category[]>(["categories"])?.find((c) => c.id === categoryId);
+    if (!found) return undefined;
+    return {
+        id: found.id,
+        name: found.name,
+        color: found.color,
+        icon: found.icon ?? null,
+        createdAt: found.createdAt,
+        updatedAt: found.updatedAt,
+    };
+}
+
 export function useUpdateTransactionMutation() {
     const apiClient = useApiClient();
     const queryClient = useQueryClient();
@@ -27,6 +47,16 @@ export function useUpdateTransactionMutation() {
             apiClient.updateTransaction(id, data),
         onMutate: async (updated) => {
             await queryClient.cancelQueries({ queryKey: transactionKeys.all });
+
+            // A categoryId change must swap the category object too, or the row keeps
+            // showing the old category's avatar until the refetch lands.
+            const patch = { ...updated.data } as Partial<ITransactionResponse>;
+            if (updated.data.categoryId === null) {
+                patch.category = null;
+            } else if (updated.data.categoryId !== undefined) {
+                const category = resolveCategory(queryClient, updated.data.categoryId);
+                if (category) patch.category = category;
+            }
 
             // The "transactions" prefix matches three cache shapes — patch each
             // accordingly: the infinite list (`{ pages: PaginatedResponse[], pageParams }`,
@@ -51,7 +81,7 @@ export function useUpdateTransactionMutation() {
                                 let evictedCount = 0;
                                 const data = page.data
                                     .map((tx: ITransactionResponse) =>
-                                        tx.id === updated.id ? { ...tx, ...updated.data } : tx,
+                                        tx.id === updated.id ? { ...tx, ...patch } : tx,
                                     )
                                     .filter((tx) => {
                                         // Deliberately narrow: only the `includeHidden` filter is
@@ -74,12 +104,10 @@ export function useUpdateTransactionMutation() {
                         };
                     }
                     if (Array.isArray(old)) {
-                        return old.map((tx: ITransactionResponse) =>
-                            tx.id === updated.id ? { ...tx, ...updated.data } : tx,
-                        );
+                        return old.map((tx: ITransactionResponse) => (tx.id === updated.id ? { ...tx, ...patch } : tx));
                     }
                     if (hasId(old) && old.id === updated.id) {
-                        return { ...old, ...updated.data };
+                        return { ...old, ...patch };
                     }
                     return old;
                 });
