@@ -145,6 +145,7 @@ watch(sheetOpen, (open, wasOpen) => {
         title="Category"
         hide-title
         keyboard-aware
+        flush
     >
         <CategoriesCategoryPicker
             :selected-id="pendingName ? null : modelValue"

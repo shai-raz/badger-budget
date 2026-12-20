@@ -133,6 +133,29 @@ describe("CategorySelect", () => {
             expect(button.text()).toContain("Choose a category");
         });
 
+        it("shows the selected category's name in the trigger instead of the placeholder", async () => {
+            const wrapper = await mountSelect(
+                { modelValue: "cat-gas", placeholder: "Choose a category" },
+                { "input-id": "tx-category" },
+            );
+
+            const text = trigger(wrapper).text();
+            expect(text).toContain("Gas");
+            expect(text).not.toContain("Choose a category");
+        });
+
+        it("shows the pending name with a New tag in the trigger", async () => {
+            const wrapper = await mountSelect(
+                { pendingName: "Pets", placeholder: "Choose a category" },
+                { "input-id": "tx-category" },
+            );
+
+            const text = trigger(wrapper).text();
+            expect(text).toContain("Pets");
+            expect(text).toContain("New");
+            expect(text).not.toContain("Choose a category");
+        });
+
         it("opens the sheet on tap with no autofocus on the search input", async () => {
             const wrapper = await mountSelect({}, { "input-id": "tx-category" });
 
@@ -142,6 +165,8 @@ describe("CategorySelect", () => {
             expect(sheetInput()).not.toBeNull();
             // Keeps the keyboard closed on open. Focus-trap placement is not asserted: happy-dom resolves its selector loosely.
             expect(sheetInput()?.hasAttribute("autofocus")).toBe(false);
+            // The picker's list scrolls inside the sheet, so the sheet body must not.
+            expect(wrapper.findComponent(BottomSheet).props("flush")).toBe(true);
         });
 
         it("filters on typing and picks the first match on Enter, then closes the sheet", async () => {
