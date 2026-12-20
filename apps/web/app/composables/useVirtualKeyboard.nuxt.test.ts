@@ -125,4 +125,50 @@ describe("useVirtualKeyboard", () => {
         vv.dispatchEvent(new Event("resize"));
         expect(kb.isOpen.value).toBe(false);
     });
+
+    it("stays open while zoomed with the keyboard up, at offsetTop 0", () => {
+        const kb = mount();
+        vv.scale = 2;
+        vv.height = 250;
+        vv.offsetTop = 0;
+        vv.dispatchEvent(new Event("resize"));
+        expect(kb.isOpen.value).toBe(true);
+        expect(kb.height.value).toBe(300);
+        expect(kb.overlap.value).toBe(550);
+    });
+
+    it("stays open while zoomed and panned with the keyboard up (panning does not close it)", () => {
+        const kb = mount();
+        vv.scale = 2;
+        vv.height = 250;
+        vv.offsetTop = 300;
+        vv.dispatchEvent(new Event("resize"));
+        expect(kb.isOpen.value).toBe(true);
+        expect(kb.height.value).toBe(300);
+    });
+
+    it("recovers the baseline when the keyboard was open at creation and closes with focus kept", () => {
+        setInnerHeight(500);
+        vv.height = 500;
+        input = document.createElement("input");
+        input.type = "text";
+        document.body.appendChild(input);
+        input.focus();
+
+        // Created while the keyboard is open, so the baseline is the shrunk height.
+        const kb = mount();
+
+        // Keyboard closes with focus still in the field: the viewport grows back.
+        setInnerHeight(800);
+        vv.height = 800;
+        window.dispatchEvent(new Event("resize"));
+        expect(kb.isOpen.value).toBe(false);
+
+        // Keyboard opens again: it must be detected against the recovered baseline.
+        setInnerHeight(500);
+        vv.height = 500;
+        window.dispatchEvent(new Event("resize"));
+        expect(kb.isOpen.value).toBe(true);
+        expect(kb.height.value).toBe(300);
+    });
 });

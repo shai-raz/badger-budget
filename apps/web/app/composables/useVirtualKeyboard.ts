@@ -1,12 +1,18 @@
 import { createSharedComposable, useEventListener } from "@vueuse/core";
 import { computed, readonly, ref } from "vue";
-import { isTextEntry, layoutShrink, visualViewportOverlap } from "~/utils/virtualKeyboard";
+import {
+    isTextEntry,
+    layoutShrink,
+    visualViewportKeyboardHeight,
+    visualViewportOverlap,
+} from "~/utils/virtualKeyboard";
 
 /**
  * Tracks the on-screen keyboard from two sources, because browsers disagree:
  *
  * - **Overlay** (iOS, and Android when it overlays): the keyboard covers part of
- *   the page, and `visualViewport` reports the uncovered height. Read as `overlap`.
+ *   the page, and `visualViewport` reports the uncovered height. Detected from the
+ *   zoom-corrected gap; `overlap` is the bottom-anchored lift.
  * - **Resizes-content** (Android Chrome with `resizes-content`): the layout
  *   viewport itself shrinks, so `visualViewport` tracks it and reports no overlap.
  *   The shrink is measured against a baseline taken while no text field had focus.
@@ -19,8 +25,9 @@ import { isTextEntry, layoutShrink, visualViewportOverlap } from "~/utils/virtua
 export function createVirtualKeyboard() {
     const overlap = ref(0);
     const visibleHeight = ref(0);
+    const overlayPx = ref(0);
     const layoutShrinkPx = ref(0);
-    const height = computed(() => Math.max(overlap.value, layoutShrinkPx.value));
+    const height = computed(() => Math.max(overlayPx.value, layoutShrinkPx.value));
     const isOpen = computed(() => height.value > 0);
 
     const hasWindow = typeof window !== "undefined";
@@ -31,14 +38,18 @@ export function createVirtualKeyboard() {
         if (typeof window === "undefined") return;
         const { innerHeight, innerWidth, visualViewport: vv } = window;
 
+        const overlay = visualViewportKeyboardHeight(innerHeight, vv);
         const ovl = visualViewportOverlap(innerHeight, vv);
         const focusedTextEntry = isTextEntry(document.activeElement);
         const rotated = innerWidth !== lastWidth;
         lastWidth = innerWidth;
         // Re-baseline only while no text field is focused, so an open keyboard
         // doesn't become the new "no keyboard" height. Rotation invalidates it.
-        if (rotated || (!focusedTextEntry && ovl === 0)) baseline = innerHeight;
+        // A taller viewport is never a keyboard, so it always becomes the baseline.
+        // Without this, a baseline taken while a keyboard was open never recovers while focus stays.
+        if (rotated || innerHeight > baseline || (!focusedTextEntry && overlay === 0)) baseline = innerHeight;
 
+        overlayPx.value = overlay;
         overlap.value = ovl;
         layoutShrinkPx.value = layoutShrink(baseline, innerHeight);
         visibleHeight.value = vv ? vv.height : innerHeight;
@@ -56,7 +67,7 @@ export function createVirtualKeyboard() {
         height,
         /** True while a software keyboard is open. */
         isOpen,
-        /** Px of the layout viewport covered by the keyboard (overlay mode). */
+        /** Px from the bottom of the visual viewport to the bottom of the layout viewport: the sheet's lift. */
         overlap: readonly(overlap),
         /** Height of the visible area: `visualViewport.height`, else `innerHeight`. */
         visibleHeight: readonly(visibleHeight),

@@ -18,22 +18,33 @@ const NON_TEXT_INPUT_TYPES = new Set([
     "hidden",
 ]);
 
+type VisualViewportLike = { height: number; offsetTop: number; scale?: number };
+
 /**
- * Pixels of the layout viewport covered by the visual viewport, i.e. the
- * on-screen keyboard on iOS and on Android when it overlays the page. 0 when
- * the gap is under {@link KEYBOARD_THRESHOLD_PX} or `visualViewport` is missing.
+ * Height of the on-screen keyboard in layout pixels, for detecting whether one is open. 0 when the gap
+ * is under {@link KEYBOARD_THRESHOLD_PX} or `visualViewport` is missing.
  *
- * Pinch-zoom shrinks `visualViewport` to `innerHeight / scale` without any
- * keyboard, so the visible height is taken as `innerHeight / scale` and only
- * the gap beyond that counts.
+ * `visualViewport.height` is in zoomed units, so it is scaled back up. Pinch-zoom alone gives
+ * `innerHeight / scale`, which reads as 0. `offsetTop` (panning) is ignored, so panning while zoomed
+ * never reads an open keyboard as closed.
  */
-export function visualViewportOverlap(
-    innerHeight: number,
-    vv: { height: number; offsetTop: number; scale?: number } | null | undefined,
-): number {
+export function visualViewportKeyboardHeight(innerHeight: number, vv: VisualViewportLike | null | undefined): number {
     if (!vv) return 0;
     const scale = vv.scale && vv.scale > 0 ? vv.scale : 1;
-    const overlap = Math.max(0, Math.round(innerHeight / scale - vv.height - vv.offsetTop));
+    const height = Math.max(0, Math.round(innerHeight - vv.height * scale));
+    return height < KEYBOARD_THRESHOLD_PX ? 0 : height;
+}
+
+/**
+ * Distance in layout pixels from the bottom of the visual viewport to the bottom of the layout viewport,
+ * i.e. how far a bottom-anchored element must be lifted to clear the keyboard. Includes `offsetTop`
+ * (iOS pans the visual viewport), so it holds zoomed or not. Only meaningful while the keyboard is open;
+ * use {@link visualViewportKeyboardHeight} to detect it. 0 when under {@link KEYBOARD_THRESHOLD_PX} or
+ * `visualViewport` is missing.
+ */
+export function visualViewportOverlap(innerHeight: number, vv: VisualViewportLike | null | undefined): number {
+    if (!vv) return 0;
+    const overlap = Math.max(0, Math.round(innerHeight - vv.height - vv.offsetTop));
     return overlap < KEYBOARD_THRESHOLD_PX ? 0 : overlap;
 }
 

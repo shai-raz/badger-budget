@@ -5,6 +5,7 @@ import {
     isTextEntry,
     keyboardAwareSheetStyle,
     layoutShrink,
+    visualViewportKeyboardHeight,
     visualViewportOverlap,
 } from "./virtualKeyboard";
 
@@ -39,23 +40,67 @@ describe("visualViewportOverlap", () => {
         expect(visualViewportOverlap(800, { height: 900, offsetTop: 0 })).toBe(0);
     });
 
-    it("reports 0 for pinch-zoom without a keyboard (visual viewport is innerHeight / scale)", () => {
-        expect(visualViewportOverlap(800, { height: 400, offsetTop: 0, scale: 2 })).toBe(0);
-        expect(visualViewportOverlap(800, { height: 160, offsetTop: 0, scale: 5 })).toBe(0);
+    it("gives the lift to the bottom of the layout viewport while zoomed (keyboard open at offsetTop 0)", () => {
+        expect(visualViewportOverlap(800, { height: 250, offsetTop: 0, scale: 2 })).toBe(550);
     });
 
-    it("measures the keyboard in layout pixels while zoomed", () => {
-        // Keyboard covers 300 screen px at scale 2, i.e. 150 layout px of the 400px visible area.
-        expect(visualViewportOverlap(800, { height: 250, offsetTop: 0, scale: 2 })).toBe(150);
-    });
-
-    it("treats a missing or non-positive scale as 1", () => {
-        expect(visualViewportOverlap(800, { height: 500, offsetTop: 0, scale: 0 })).toBe(300);
-        expect(visualViewportOverlap(800, { height: 500, offsetTop: 0, scale: undefined })).toBe(300);
+    it("measures to the bottom of the layout viewport whatever the scale, so it is only read while a keyboard is open", () => {
+        expect(visualViewportOverlap(800, { height: 400, offsetTop: 0, scale: 2 })).toBe(400);
     });
 
     it("rounds fractional overlaps", () => {
         expect(visualViewportOverlap(800, { height: 499.6, offsetTop: 0 })).toBe(300);
+    });
+});
+
+describe("visualViewportKeyboardHeight", () => {
+    it("returns the covered height when it is above the threshold", () => {
+        expect(visualViewportKeyboardHeight(800, { height: 500, offsetTop: 0 })).toBe(300);
+    });
+
+    it("ignores a gap of 79px and reports 80px", () => {
+        expect(visualViewportKeyboardHeight(800, { height: 721, offsetTop: 0 })).toBe(0);
+        expect(visualViewportKeyboardHeight(800, { height: 720, offsetTop: 0 })).toBe(80);
+    });
+
+    it("returns 0 when the visual viewport is missing", () => {
+        expect(visualViewportKeyboardHeight(800, null)).toBe(0);
+        expect(visualViewportKeyboardHeight(800, undefined)).toBe(0);
+    });
+
+    it("ignores offsetTop (iOS scrolls the visual viewport at scale 1)", () => {
+        expect(visualViewportKeyboardHeight(800, { height: 500, offsetTop: 220 })).toBe(300);
+    });
+
+    it("never returns a negative value when the visual viewport is taller", () => {
+        expect(visualViewportKeyboardHeight(800, { height: 900, offsetTop: 0 })).toBe(0);
+    });
+
+    it("reports 0 for pinch-zoom without a keyboard, at any pan (visual viewport is innerHeight / scale)", () => {
+        expect(visualViewportKeyboardHeight(800, { height: 160, offsetTop: 0, scale: 5 })).toBe(0);
+        expect(visualViewportKeyboardHeight(800, { height: 400, offsetTop: 0, scale: 2 })).toBe(0);
+        expect(visualViewportKeyboardHeight(800, { height: 400, offsetTop: 200, scale: 2 })).toBe(0);
+        expect(visualViewportKeyboardHeight(800, { height: 400, offsetTop: 400, scale: 2 })).toBe(0);
+    });
+
+    it("reports the keyboard height while zoomed, at offsetTop 0", () => {
+        // Keyboard is 300px; at scale 2 the visual viewport is 250 layout px tall.
+        expect(visualViewportKeyboardHeight(800, { height: 250, offsetTop: 0, scale: 2 })).toBe(300);
+    });
+
+    it("keeps reporting the keyboard height while zoomed and panned, so panning does not close it", () => {
+        expect(visualViewportKeyboardHeight(800, { height: 250, offsetTop: 70, scale: 2 })).toBe(300);
+        expect(visualViewportKeyboardHeight(800, { height: 250, offsetTop: 300, scale: 2 })).toBe(300);
+        expect(visualViewportKeyboardHeight(800, { height: 250, offsetTop: 550, scale: 2 })).toBe(300);
+    });
+
+    it("treats a missing or non-positive scale as 1", () => {
+        expect(visualViewportKeyboardHeight(800, { height: 500, offsetTop: 0, scale: 0 })).toBe(300);
+        expect(visualViewportKeyboardHeight(800, { height: 500, offsetTop: 0, scale: undefined })).toBe(300);
+    });
+
+    it("rounds fractional heights", () => {
+        expect(visualViewportKeyboardHeight(800, { height: 499.6, offsetTop: 0 })).toBe(300);
     });
 });
 
