@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { KEYBOARD_THRESHOLD_PX, isTextEntry, layoutShrink, visualViewportOverlap } from "./virtualKeyboard";
+import {
+    KEYBOARD_THRESHOLD_PX,
+    SHEET_TOP_GAP_PX,
+    isTextEntry,
+    keyboardAwareSheetStyle,
+    layoutShrink,
+    visualViewportOverlap,
+} from "./virtualKeyboard";
 
 describe("KEYBOARD_THRESHOLD_PX", () => {
     it("is 80px", () => {
@@ -88,5 +95,39 @@ describe("isTextEntry", () => {
         expect(isTextEntry(undefined)).toBe(false);
         expect(isTextEntry("INPUT")).toBe(false);
         expect(isTextEntry(42)).toBe(false);
+    });
+});
+
+describe("keyboardAwareSheetStyle", () => {
+    const open = { textFocused: true, keyboardOpen: true, overlap: 300, visibleHeight: 500 };
+
+    it("is 32px", () => {
+        expect(SHEET_TOP_GAP_PX).toBe(32);
+    });
+
+    it("rests at 60dvh when no text field is focused", () => {
+        expect(keyboardAwareSheetStyle({ ...open, textFocused: false })).toEqual({
+            height: "60dvh",
+            maxHeight: "none",
+        });
+    });
+
+    it("rests at 60dvh when the keyboard is closed", () => {
+        expect(keyboardAwareSheetStyle({ ...open, keyboardOpen: false, overlap: 0 })).toEqual({
+            height: "60dvh",
+            maxHeight: "none",
+        });
+    });
+
+    it("fills the visible area above the keyboard, lifted by the overlap", () => {
+        expect(keyboardAwareSheetStyle(open)).toEqual({
+            height: "468px",
+            maxHeight: "none",
+            marginBottom: "300px",
+        });
+    });
+
+    it("never goes below zero height when the visible area is shorter than the gap", () => {
+        expect(keyboardAwareSheetStyle({ ...open, visibleHeight: 20 })).toMatchObject({ height: "0px" });
     });
 });

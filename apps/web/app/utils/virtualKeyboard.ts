@@ -57,3 +57,25 @@ export function isTextEntry(el: unknown): boolean {
     }
     return false;
 }
+
+/** Gap kept between the top of a keyboard-aware sheet and the top of the visible viewport. */
+export const SHEET_TOP_GAP_PX = 32;
+
+/**
+ * Inline style for a keyboard-aware bottom sheet. At rest it takes 60% of the viewport. While a text
+ * field inside has focus and the keyboard is open, it fills the visible area above the keyboard, lifted
+ * by `margin-bottom` rather than `transform`, so it doesn't fight the drag-to-dismiss transform.
+ */
+export function keyboardAwareSheetStyle(s: {
+    textFocused: boolean;
+    keyboardOpen: boolean;
+    overlap: number;
+    visibleHeight: number;
+}): Record<string, string> {
+    if (!s.textFocused || !s.keyboardOpen) return { height: "60dvh", maxHeight: "none" };
+    return {
+        height: `${Math.max(0, s.visibleHeight - SHEET_TOP_GAP_PX)}px`,
+        maxHeight: "none",
+        marginBottom: `${s.overlap}px`,
+    };
+}
