@@ -77,20 +77,34 @@ export function isTextEntry(el: unknown): boolean {
 export const SHEET_TOP_GAP_PX = 32;
 
 /**
- * Inline style for a keyboard-aware bottom sheet. At rest it takes 60% of the viewport. While a text
- * field inside has focus and the keyboard is open, it fills the visible area above the keyboard, lifted
- * by `margin-bottom` rather than `transform`, so it doesn't fight the drag-to-dismiss transform.
+ * How long a remembered keyboard lift may stand in for a keyboard that hasn't been measured yet. If no
+ * keyboard shows up by then (hardware keyboard, or none shown), the lift is dropped for that focus.
+ */
+export const KEYBOARD_LIFT_FALLBACK_MS = 500;
+
+/** Whether the primary pointer is coarse (touch). False without `matchMedia`, so SSR and node stay non-touch. */
+export function isTouchPointer(): boolean {
+    return (
+        typeof window !== "undefined" &&
+        typeof window.matchMedia === "function" &&
+        window.matchMedia("(pointer: coarse)").matches
+    );
+}
+
+/**
+ * Inline style for a keyboard-aware bottom sheet. At rest it takes 60% of the viewport. When `grow` is set
+ * it fills the visible area above the keyboard, lifted by `lift` as `margin-bottom` rather than `transform`,
+ * so it doesn't fight the drag-to-dismiss transform.
  */
 export function keyboardAwareSheetStyle(s: {
-    textFocused: boolean;
-    keyboardOpen: boolean;
-    overlap: number;
+    grow: boolean;
+    lift: number;
     visibleHeight: number;
 }): Record<string, string> {
-    if (!s.textFocused || !s.keyboardOpen) return { height: "60dvh", maxHeight: "none" };
+    if (!s.grow) return { height: "60dvh", maxHeight: "none" };
     return {
         height: `${Math.max(0, s.visibleHeight - SHEET_TOP_GAP_PX)}px`,
         maxHeight: "none",
-        marginBottom: `${s.overlap}px`,
+        marginBottom: `${s.lift}px`,
     };
 }

@@ -2,12 +2,31 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mountSuspended } from "@nuxt/test-utils/runtime";
 import { type VueWrapper, flushPromises } from "@vue/test-utils";
 import { h, nextTick } from "vue";
+import { forgetKeyboardLifts } from "~/composables/useVirtualKeyboard";
 import BottomSheet from "./BottomSheet.vue";
 
 type FakeVisualViewport = EventTarget & { height: number; offsetTop: number };
 
 const mounted: VueWrapper[] = [];
 let vv: FakeVisualViewport;
+let originalMatchMedia: typeof window.matchMedia;
+
+/** Makes `(pointer: coarse)` match or not, so the sheet takes its touch or non-touch path. */
+function setCoarsePointer(coarse: boolean) {
+    Object.defineProperty(window, "matchMedia", {
+        configurable: true,
+        value: (query: string) => ({
+            matches: coarse && query === "(pointer: coarse)",
+            media: query,
+            onchange: null,
+            addListener: () => {},
+            removeListener: () => {},
+            addEventListener: () => {},
+            removeEventListener: () => {},
+            dispatchEvent: () => false,
+        }),
+    });
+}
 
 // The Drawer teleports to <body>, so the sheet is read from the document.
 const mountSheet = async (props: { hideTitle?: boolean; keyboardAware?: boolean } = {}) => {
@@ -59,6 +78,7 @@ async function closeKeyboard() {
 
 describe("BottomSheet", () => {
     beforeEach(() => {
+        originalMatchMedia = window.matchMedia;
         vv = Object.assign(new EventTarget(), { height: 800, offsetTop: 0 });
         Object.defineProperty(window, "visualViewport", { configurable: true, value: vv });
         Object.defineProperty(window, "innerHeight", { configurable: true, value: 800 });
@@ -67,6 +87,9 @@ describe("BottomSheet", () => {
 
     afterEach(() => {
         mounted.splice(0).forEach((wrapper) => wrapper.unmount());
+        vi.useRealTimers();
+        forgetKeyboardLifts();
+        Object.defineProperty(window, "matchMedia", { configurable: true, value: originalMatchMedia });
         vi.restoreAllMocks();
         Reflect.deleteProperty(window, "visualViewport");
     });
@@ -160,6 +183,115 @@ describe("BottomSheet", () => {
             await closeKeyboard();
 
             expectAtRest();
+        });
+
+        it("does not grow on focus alone when the pointer is not coarse", async () => {
+            setCoarsePointer(false);
+            await mountSheet({ keyboardAware: true });
+
+            textInput()?.focus();
+            await flushPromises();
+
+            expectAtRest();
+        });
+
+        describe("on a touch device", () => {
+            beforeEach(() => setCoarsePointer(true));
+
+            it("grows to the top of the viewport on focus, before any keyboard is measured", async () => {
+                await mountSheet({ keyboardAware: true });
+
+                textInput()?.focus();
+                await flushPromises();
+
+                expect(sheet()?.style.height).toBe("768px");
+                expect(sheet()?.style.marginBottom).toBe("0px");
+                expect(document.activeElement).toBe(textInput());
+            });
+
+            it("takes the measured lift once the keyboard resize arrives", async () => {
+                await mountSheet({ keyboardAware: true });
+                textInput()?.focus();
+                await flushPromises();
+
+                await openKeyboard();
+
+                expect(sheet()?.style.height).toBe("468px");
+                expect(sheet()?.style.marginBottom).toBe("300px");
+            });
+
+            it("applies the remembered lift at once on a second focus", async () => {
+                await mountSheet({ keyboardAware: true });
+                textInput()?.focus();
+                await flushPromises();
+                await openKeyboard();
+                textInput()?.blur();
+                await closeKeyboard();
+
+                textInput()?.focus();
+                await flushPromises();
+
+                expect(sheet()?.style.height).toBe("768px");
+                expect(sheet()?.style.marginBottom).toBe("300px");
+            });
+
+            it("keeps the remembered lift per orientation", async () => {
+                await mountSheet({ keyboardAware: true });
+                textInput()?.focus();
+                await flushPromises();
+                await openKeyboard();
+                textInput()?.blur();
+                await closeKeyboard();
+
+                Object.defineProperty(window, "innerWidth", { configurable: true, value: 800 });
+                Object.defineProperty(window, "innerHeight", { configurable: true, value: 400 });
+                vv.height = 400;
+                window.dispatchEvent(new Event("resize"));
+                textInput()?.focus();
+                await flushPromises();
+
+                expect(sheet()?.style.height).toBe("368px");
+                expect(sheet()?.style.marginBottom).toBe("0px");
+            });
+
+            it("drops the remembered lift after 500ms with no keyboard, keeping the full height", async () => {
+                await mountSheet({ keyboardAware: true });
+                textInput()?.focus();
+                await flushPromises();
+                await openKeyboard();
+                textInput()?.blur();
+                await closeKeyboard();
+
+                vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+                textInput()?.focus();
+                await flushPromises();
+                expect(sheet()?.style.marginBottom).toBe("300px");
+
+                vi.advanceTimersByTime(500);
+                await flushPromises();
+
+                expect(sheet()?.style.height).toBe("768px");
+                expect(sheet()?.style.marginBottom).toBe("0px");
+            });
+
+            it("keeps the lift when the keyboard shows within the fallback window", async () => {
+                await mountSheet({ keyboardAware: true });
+                textInput()?.focus();
+                await flushPromises();
+                await openKeyboard();
+                textInput()?.blur();
+                await closeKeyboard();
+
+                vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+                textInput()?.focus();
+                await flushPromises();
+                await openKeyboard();
+                vi.advanceTimersByTime(500);
+                await flushPromises();
+
+                expect(sheet()?.style.height).toBe("468px");
+                expect(sheet()?.style.marginBottom).toBe("300px");
+            });
         });
     });
 });

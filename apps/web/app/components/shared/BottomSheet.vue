@@ -1,6 +1,11 @@
 <script setup lang="ts">
 import { useVirtualKeyboard } from "~/composables/useVirtualKeyboard";
-import { isTextEntry, keyboardAwareSheetStyle } from "~/utils/virtualKeyboard";
+import {
+    KEYBOARD_LIFT_FALLBACK_MS,
+    isTextEntry,
+    isTouchPointer,
+    keyboardAwareSheetStyle,
+} from "~/utils/virtualKeyboard";
 /**
  * The bottom-sheet shell: a PrimeVue `Drawer` from the bottom with a drag handle that dismisses it, a visible title
  * row (with an optional `actions` slot at its right), a scrolling body and an optional pinned footer.
@@ -12,8 +17,8 @@ interface Props {
     title: string;
     hideTitle?: boolean;
     /**
-     * Sizes the sheet around the virtual keyboard. Rests at 60% of the viewport. While a text input inside has focus
-     * and the keyboard is open, it fills the visible area above the keyboard.
+     * Sizes the sheet around the virtual keyboard. Rests at 60% of the viewport. While a text input inside has focus,
+     * it fills the visible area above the keyboard: from focus on touch devices, else once the keyboard is open.
      */
     keyboardAware?: boolean;
 }
@@ -36,19 +41,61 @@ useDragToDismiss(handleEl, () => (handleEl.value?.closest("[data-bottom-sheet]")
 const keyboard = useVirtualKeyboard();
 const wrapperEl = ref<HTMLElement | null>(null);
 const textFocused = ref(false);
+// Focus on a touch device grows the sheet at once. Android Chrome reports the keyboard only after its slide
+// animation, so waiting for `isOpen` grows the sheet after the keyboard is already up.
+const touchFocus = ref(false);
+// Set once the keyboard is measured open during this focus. From then on the sheet follows the measured keyboard.
+const sawKeyboard = ref(false);
+// Set when a remembered lift wasn't confirmed by a keyboard within the fallback. Cleared on the next focus.
+const liftExpired = ref(false);
+let liftTimer: ReturnType<typeof setTimeout> | undefined;
+
+const earlyGrow = computed(() => touchFocus.value && !sawKeyboard.value);
+const sheetGrow = computed(() => textFocused.value && (keyboard.isOpen.value || earlyGrow.value));
+const sheetLift = computed(() => {
+    if (keyboard.isOpen.value) return keyboard.overlap.value;
+    if (!earlyGrow.value || liftExpired.value) return 0;
+    return keyboard.rememberedLift() ?? 0;
+});
+
+function setTextFocused(focused: boolean) {
+    if (focused === textFocused.value) return;
+    textFocused.value = focused;
+    clearTimeout(liftTimer);
+    sawKeyboard.value = false;
+    liftExpired.value = false;
+    touchFocus.value = focused && isTouchPointer();
+    if (!touchFocus.value || keyboard.isOpen.value || keyboard.rememberedLift() === null) return;
+    liftTimer = setTimeout(() => {
+        liftExpired.value = true;
+    }, KEYBOARD_LIFT_FALLBACK_MS);
+}
+
+// Only the measured keyboard counts here; the early grow never touches `isOpen`, so blur-on-hide ignores it.
+watch(
+    () => keyboard.isOpen.value,
+    (open) => {
+        if (!open || !textFocused.value) return;
+        sawKeyboard.value = true;
+        clearTimeout(liftTimer);
+    },
+);
 
 function onFocusIn(e: FocusEvent) {
-    textFocused.value = isTextEntry(e.target);
+    setTextFocused(isTextEntry(e.target));
 }
 
 function onFocusOut(e: FocusEvent) {
-    textFocused.value =
-        isTextEntry(e.relatedTarget) && wrapperEl.value !== null && wrapperEl.value.contains(e.relatedTarget as Node);
+    setTextFocused(
+        isTextEntry(e.relatedTarget) && wrapperEl.value !== null && wrapperEl.value.contains(e.relatedTarget as Node),
+    );
 }
 
 watch(visible, (open) => {
-    if (!open) textFocused.value = false;
+    if (!open) setTextFocused(false);
 });
+
+onBeforeUnmount(() => clearTimeout(liftTimer));
 
 const pt = computed(() => ({
     root: {
@@ -59,9 +106,8 @@ const pt = computed(() => ({
         "aria-label": props.title,
         style: props.keyboardAware
             ? keyboardAwareSheetStyle({
-                  textFocused: textFocused.value,
-                  keyboardOpen: keyboard.isOpen.value,
-                  overlap: keyboard.overlap.value,
+                  grow: sheetGrow.value,
+                  lift: sheetLift.value,
                   visibleHeight: keyboard.visibleHeight.value,
               })
             : { height: "auto", maxHeight: "80vh" },

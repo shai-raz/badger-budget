@@ -7,6 +7,22 @@ import {
     visualViewportOverlap,
 } from "~/utils/virtualKeyboard";
 
+type Orientation = "portrait" | "landscape";
+
+/**
+ * Last measured lift per orientation, kept for the page session. Module state so it outlives the shared
+ * composable's listeners; in memory only, never persisted.
+ */
+const rememberedLifts: Partial<Record<Orientation, number>> = {};
+
+const orientationOf = (width: number, height: number): Orientation => (width > height ? "landscape" : "portrait");
+
+/** Clears the remembered lifts. For tests. */
+export function forgetKeyboardLifts(): void {
+    rememberedLifts.portrait = undefined;
+    rememberedLifts.landscape = undefined;
+}
+
 /**
  * Tracks the on-screen keyboard from two sources, because browsers disagree:
  *
@@ -20,7 +36,8 @@ import {
  * Gaps under {@link KEYBOARD_THRESHOLD_PX} are ignored, so browser chrome
  * (URL bar, toolbars) doesn't read as a keyboard.
  *
- * `height` is the larger of the two sources; `isOpen` is `height > 0`.
+ * `height` is the larger of the two sources; `isOpen` is `height > 0`. `rememberedLift()` is the lift
+ * last measured open in the current orientation, or null before any measurement.
  */
 export function createVirtualKeyboard() {
     const overlap = ref(0);
@@ -53,6 +70,12 @@ export function createVirtualKeyboard() {
         overlap.value = ovl;
         layoutShrinkPx.value = layoutShrink(baseline, innerHeight);
         visibleHeight.value = vv ? vv.height : innerHeight;
+        if (isOpen.value) rememberedLifts[orientationOf(innerWidth, innerHeight)] = ovl;
+    }
+
+    function rememberedLift(): number | null {
+        if (typeof window === "undefined") return null;
+        return rememberedLifts[orientationOf(window.innerWidth, window.innerHeight)] ?? null;
     }
 
     const getWindow = () => (typeof window === "undefined" ? undefined : window);
@@ -71,6 +94,7 @@ export function createVirtualKeyboard() {
         overlap: readonly(overlap),
         /** Height of the visible area: `visualViewport.height`, else `innerHeight`. */
         visibleHeight: readonly(visibleHeight),
+        rememberedLift,
     };
 }
 

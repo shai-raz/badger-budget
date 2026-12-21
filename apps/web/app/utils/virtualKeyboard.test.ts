@@ -3,6 +3,7 @@ import {
     KEYBOARD_THRESHOLD_PX,
     SHEET_TOP_GAP_PX,
     isTextEntry,
+    isTouchPointer,
     keyboardAwareSheetStyle,
     layoutShrink,
     visualViewportKeyboardHeight,
@@ -160,35 +161,42 @@ describe("isTextEntry", () => {
 });
 
 describe("keyboardAwareSheetStyle", () => {
-    const open = { textFocused: true, keyboardOpen: true, overlap: 300, visibleHeight: 500 };
+    const grown = { grow: true, lift: 300, visibleHeight: 500 };
 
     it("is 32px", () => {
         expect(SHEET_TOP_GAP_PX).toBe(32);
     });
 
-    it("rests at 60dvh when no text field is focused", () => {
-        expect(keyboardAwareSheetStyle({ ...open, textFocused: false })).toEqual({
+    it("rests at 60dvh when the sheet is not grown", () => {
+        expect(keyboardAwareSheetStyle({ ...grown, grow: false })).toEqual({
             height: "60dvh",
             maxHeight: "none",
         });
     });
 
-    it("rests at 60dvh when the keyboard is closed", () => {
-        expect(keyboardAwareSheetStyle({ ...open, keyboardOpen: false, overlap: 0 })).toEqual({
-            height: "60dvh",
-            maxHeight: "none",
-        });
-    });
-
-    it("fills the visible area above the keyboard, lifted by the overlap", () => {
-        expect(keyboardAwareSheetStyle(open)).toEqual({
+    it("fills the visible area above the keyboard, lifted by the lift", () => {
+        expect(keyboardAwareSheetStyle(grown)).toEqual({
             height: "468px",
             maxHeight: "none",
             marginBottom: "300px",
         });
     });
 
+    it("grows to the full visible height with no lift before the keyboard is known", () => {
+        expect(keyboardAwareSheetStyle({ grow: true, lift: 0, visibleHeight: 800 })).toEqual({
+            height: "768px",
+            maxHeight: "none",
+            marginBottom: "0px",
+        });
+    });
+
     it("never goes below zero height when the visible area is shorter than the gap", () => {
-        expect(keyboardAwareSheetStyle({ ...open, visibleHeight: 20 })).toMatchObject({ height: "0px" });
+        expect(keyboardAwareSheetStyle({ ...grown, visibleHeight: 20 })).toMatchObject({ height: "0px" });
+    });
+});
+
+describe("isTouchPointer", () => {
+    it("is false without a window (node)", () => {
+        expect(isTouchPointer()).toBe(false);
     });
 });

@@ -1,6 +1,6 @@
 import { type EffectScope, effectScope } from "vue";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { useVirtualKeyboard } from "./useVirtualKeyboard";
+import { forgetKeyboardLifts, useVirtualKeyboard } from "./useVirtualKeyboard";
 
 type FakeVisualViewport = EventTarget & { height: number; offsetTop: number; scale: number };
 
@@ -33,6 +33,7 @@ afterEach(() => {
     scope = undefined;
     input?.remove();
     input = undefined;
+    forgetKeyboardLifts();
     Reflect.deleteProperty(window, "visualViewport");
 });
 
@@ -145,6 +146,36 @@ describe("useVirtualKeyboard", () => {
         vv.dispatchEvent(new Event("resize"));
         expect(kb.isOpen.value).toBe(true);
         expect(kb.height.value).toBe(300);
+    });
+
+    it("has no remembered lift until a keyboard has been measured open", () => {
+        const kb = mount();
+        expect(kb.rememberedLift()).toBeNull();
+    });
+
+    it("remembers the last measured lift for the current orientation", () => {
+        const kb = mount();
+        vv.height = 500;
+        vv.dispatchEvent(new Event("resize"));
+        expect(kb.rememberedLift()).toBe(300);
+
+        vv.height = 800;
+        vv.dispatchEvent(new Event("resize"));
+        expect(kb.rememberedLift()).toBe(300);
+    });
+
+    it("keeps the lift per orientation: landscape has none until measured", () => {
+        const kb = mount();
+        vv.height = 500;
+        vv.dispatchEvent(new Event("resize"));
+        expect(kb.rememberedLift()).toBe(300);
+
+        // Rotate to landscape with no keyboard: nothing is remembered for it.
+        Object.defineProperty(window, "innerWidth", { configurable: true, value: 800 });
+        setInnerHeight(400);
+        vv.height = 400;
+        window.dispatchEvent(new Event("resize"));
+        expect(kb.rememberedLift()).toBeNull();
     });
 
     it("recovers the baseline when the keyboard was open at creation and closes with focus kept", () => {
