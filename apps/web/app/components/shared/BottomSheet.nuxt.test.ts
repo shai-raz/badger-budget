@@ -57,6 +57,12 @@ const expectAtRest = () => {
     expect(sheet()?.style.maxHeight).toBe("none");
     expect(sheet()?.style.marginBottom).toBe("");
 };
+/** The sheet's top sits at least 32px down, with its bottom lifted by margin-bottom. */
+const expectTopInView = () => {
+    const height = Number.parseInt(sheet()?.style.height ?? "", 10);
+    const lift = Number.parseInt(sheet()?.style.marginBottom ?? "", 10);
+    expect(height + lift).toBeLessThanOrEqual(window.innerHeight - 32);
+};
 const button = () =>
     [...document.body.querySelectorAll<HTMLButtonElement>("[data-bottom-sheet] button")].find(
         (b) => b.textContent === "Btn",
@@ -231,8 +237,9 @@ describe("BottomSheet", () => {
                 textInput()?.focus();
                 await flushPromises();
 
-                expect(sheet()?.style.height).toBe("768px");
+                expect(sheet()?.style.height).toBe("468px");
                 expect(sheet()?.style.marginBottom).toBe("300px");
+                expectTopInView();
             });
 
             it("keeps the remembered lift per orientation", async () => {
@@ -266,12 +273,32 @@ describe("BottomSheet", () => {
                 textInput()?.focus();
                 await flushPromises();
                 expect(sheet()?.style.marginBottom).toBe("300px");
+                expectTopInView();
 
                 vi.advanceTimersByTime(500);
                 await flushPromises();
 
                 expect(sheet()?.style.height).toBe("768px");
                 expect(sheet()?.style.marginBottom).toBe("0px");
+            });
+
+            it("drops the sheet back to rest on close when focus arrived while the keyboard was already open", async () => {
+                await mountSheet({ keyboardAware: true });
+                textInput()?.focus();
+                await flushPromises();
+                await openKeyboard();
+                textInput()?.blur();
+                await closeKeyboard();
+
+                // The keyboard is already up when focus enters, so `isOpen` never changes during this focus.
+                await openKeyboard();
+                textInput()?.focus();
+                await flushPromises();
+                expect(sheet()?.style.marginBottom).toBe("300px");
+
+                await closeKeyboard();
+
+                expectAtRest();
             });
 
             it("keeps the lift when the keyboard shows within the fallback window", async () => {

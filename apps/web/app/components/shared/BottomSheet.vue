@@ -62,7 +62,8 @@ function setTextFocused(focused: boolean) {
     if (focused === textFocused.value) return;
     textFocused.value = focused;
     clearTimeout(liftTimer);
-    sawKeyboard.value = false;
+    // An already-open keyboard won't fire the `isOpen` watcher again, so count it as seen here.
+    sawKeyboard.value = focused && keyboard.isOpen.value;
     liftExpired.value = false;
     touchFocus.value = focused && isTouchPointer();
     if (!touchFocus.value || keyboard.isOpen.value || keyboard.rememberedLift() === null) return;
@@ -108,7 +109,11 @@ const pt = computed(() => ({
             ? keyboardAwareSheetStyle({
                   grow: sheetGrow.value,
                   lift: sheetLift.value,
-                  visibleHeight: keyboard.visibleHeight.value,
+                  // Before the keyboard is measured, the remembered lift is where its top will sit, so the
+                  // visible area above it is what the sheet fills.
+                  visibleHeight: keyboard.isOpen.value
+                      ? keyboard.visibleHeight.value
+                      : keyboard.visibleHeight.value - sheetLift.value,
               })
             : { height: "auto", maxHeight: "80vh" },
     },
