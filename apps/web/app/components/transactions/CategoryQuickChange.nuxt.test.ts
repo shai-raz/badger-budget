@@ -12,6 +12,8 @@ const state = vi.hoisted(() => ({
     create: vi.fn(async () => {}),
     // Recorded by the Popover stub: each show's anchor, and how many times the host asked it to hide.
     popoverShows: [] as (HTMLElement | null | undefined)[],
+    // The event's currentTarget as read at each show: the browser clears it once the click has dispatched.
+    popoverShowEventTargets: [] as (EventTarget | null | undefined)[],
     popoverHides: 0,
 }));
 
@@ -27,8 +29,9 @@ const PopoverStub = defineComponent({
     emits: ["show", "hide"],
     setup(_, { emit, slots, expose }) {
         expose({
-            show: (_event: Event, target?: HTMLElement | null) => {
+            show: (event: Event, target?: HTMLElement | null) => {
                 state.popoverShows.push(target);
+                state.popoverShowEventTargets.push(event.currentTarget);
                 emit("show");
             },
             hide: () => {
@@ -116,6 +119,7 @@ describe("CategoryQuickChange", () => {
     beforeEach(() => {
         state.desktop = true;
         state.popoverShows = [];
+        state.popoverShowEventTargets = [];
         state.popoverHides = 0;
         state.pick.mockClear();
         state.create.mockClear();
@@ -160,11 +164,16 @@ describe("CategoryQuickChange", () => {
 
             wrapper.vm.open(eventFrom(anchorA), txA);
             await settle();
-            wrapper.vm.open(eventFrom(anchorB), txB);
+            // Like the browser, clear currentTarget once the click has dispatched, i.e. as soon as open() returns.
+            const clickB = { currentTarget: anchorB as EventTarget | null };
+            wrapper.vm.open(clickB as unknown as Event, txB);
+            clickB.currentTarget = null;
             await settle();
 
             // The stale hide from the previous row must not close the popover that now belongs to row B.
             expect(state.popoverShows).toEqual([anchorA, anchorB]);
+            // The deferred show must not reuse the cleared click event, or PrimeVue reads the click as outside.
+            expect(state.popoverShowEventTargets).toEqual([anchorA, anchorB]);
             expect(wrapper.vm.activeTransactionId).toBe("tx-b");
             await settle();
             expect(wrapper.vm.activeTransactionId).toBe("tx-b");
