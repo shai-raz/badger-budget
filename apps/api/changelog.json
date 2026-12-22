@@ -1,6 +1,40 @@
 {
     "releases": [
         {
+            "version": "0.21.0",
+            "date": "2026-12-22",
+            "items": [
+                {
+                    "type": "ci",
+                    "scope": null,
+                    "breaking": false,
+                    "subject": "open a pull request when the scrapers fork moves",
+                    "pr": 163
+                },
+                {
+                    "type": "refactor",
+                    "scope": "web",
+                    "breaking": false,
+                    "subject": "add keyboard-aware sizing to the bottom sheet",
+                    "pr": 165
+                },
+                {
+                    "type": "feat",
+                    "scope": "web",
+                    "breaking": false,
+                    "subject": "category bottom sheet below md",
+                    "pr": 166
+                },
+                {
+                    "type": "feat",
+                    "scope": "web",
+                    "breaking": false,
+                    "subject": "change a transaction's category from the list row",
+                    "pr": 167
+                }
+            ]
+        },
+        {
             "version": "0.20.2",
             "date": "2026-12-13",
             "items": [
