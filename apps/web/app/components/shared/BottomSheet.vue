@@ -58,6 +58,20 @@ const sheetLift = computed(() => {
     return keyboard.rememberedLift() ?? 0;
 });
 
+// Height and lift animate only for the grow or shrink itself, which focus or the keyboard closing starts. Keyboard
+// measurements that land while the sheet holds its size apply on the frame they arrive, so a visual-viewport pan is
+// countered at once instead of sliding back over the transition.
+const SHEET_ANIMATION_MS = 150;
+const animate = ref(false);
+let animateTimer: ReturnType<typeof setTimeout> | undefined;
+watch(sheetGrow, () => {
+    animate.value = true;
+    clearTimeout(animateTimer);
+    animateTimer = setTimeout(() => {
+        animate.value = false;
+    }, SHEET_ANIMATION_MS);
+});
+
 function setTextFocused(focused: boolean) {
     if (focused === textFocused.value) return;
     textFocused.value = focused;
@@ -96,13 +110,21 @@ watch(visible, (open) => {
     if (!open) setTextFocused(false);
 });
 
-onBeforeUnmount(() => clearTimeout(liftTimer));
+onBeforeUnmount(() => {
+    clearTimeout(liftTimer);
+    clearTimeout(animateTimer);
+});
+
+const rootClass = computed(() => {
+    if (!props.keyboardAware) return "rounded-t-[20px]";
+    return animate.value
+        ? "rounded-t-[20px] transition-[height,margin-bottom] duration-150 ease-out"
+        : "rounded-t-[20px] transition-none";
+});
 
 const pt = computed(() => ({
     root: {
-        class: props.keyboardAware
-            ? "rounded-t-[20px] transition-[height,margin-bottom] duration-150 ease-out"
-            : "rounded-t-[20px]",
+        class: rootClass.value,
         "data-bottom-sheet": "",
         "aria-label": props.title,
         style: props.keyboardAware

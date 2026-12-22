@@ -319,6 +319,47 @@ describe("BottomSheet", () => {
                 expect(sheet()?.style.height).toBe("468px");
                 expect(sheet()?.style.marginBottom).toBe("300px");
             });
+
+            it("animates the focus-driven grow, then applies keyboard measurements at once", async () => {
+                vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+                await mountSheet({ keyboardAware: true });
+
+                textInput()?.focus();
+                await flushPromises();
+                expect(sheet()?.classList.contains("transition-[height,margin-bottom]")).toBe(true);
+
+                vi.advanceTimersByTime(150);
+                await flushPromises();
+                expect(sheet()?.classList.contains("transition-none")).toBe(true);
+
+                await openKeyboard();
+                expect(sheet()?.style.height).toBe("468px");
+                expect(sheet()?.style.marginBottom).toBe("300px");
+                expect(sheet()?.classList.contains("transition-none")).toBe(true);
+
+                // Chrome pans the visual viewport to keep the focused input in view.
+                vv.offsetTop = 40;
+                vv.dispatchEvent(new Event("scroll"));
+                await nextTick();
+                expect(sheet()?.style.marginBottom).toBe("260px");
+                expect(sheet()?.classList.contains("transition-none")).toBe(true);
+                vv.offsetTop = 0;
+            });
+
+            it("animates the shrink back when the keyboard closes while grown", async () => {
+                vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+                await mountSheet({ keyboardAware: true });
+                textInput()?.focus();
+                await flushPromises();
+                await openKeyboard();
+                vi.advanceTimersByTime(150);
+                await flushPromises();
+
+                await closeKeyboard();
+
+                expectAtRest();
+                expect(sheet()?.classList.contains("transition-[height,margin-bottom]")).toBe(true);
+            });
         });
     });
 });
