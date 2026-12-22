@@ -491,6 +491,8 @@ describe("design contract: avatars", () => {
         "components/transactions/TransactionRow.vue",
         "components/dashboard/AccountTile.vue",
         "components/accounts/AccountRow.vue",
+        "components/categories/CategoryPicker.vue",
+        "components/categories/CategorySheetField.vue",
         // The account form's avatar is the icon picker's trigger, which renders SharedEntityAvatar itself.
         "components/shared/IconPicker.vue",
     ];

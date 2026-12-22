@@ -21,9 +21,14 @@ interface Props {
      * it fills the visible area above the keyboard: from focus on touch devices, else once the keyboard is open.
      */
     keyboardAware?: boolean;
+    /**
+     * Renders the body without padding and without scrolling, so a child with its own scroller (a search list) fills
+     * the sheet, keeps its header pinned and owns its gutters.
+     */
+    flush?: boolean;
 }
 
-const props = withDefaults(defineProps<Props>(), { hideTitle: false, keyboardAware: false });
+const props = withDefaults(defineProps<Props>(), { hideTitle: false, keyboardAware: false, flush: false });
 
 const visible = defineModel<boolean>("visible", { default: false });
 
@@ -144,6 +149,10 @@ const pt = computed(() => ({
     header: { class: "hidden" },
     content: { class: "flex flex-col overflow-hidden p-0" },
 }));
+
+const bodyClass = computed(() =>
+    props.flush ? "flex min-h-0 flex-1 flex-col overflow-hidden" : "min-h-0 flex-1 overflow-y-auto px-4",
+);
 </script>
 
 <template>
@@ -177,8 +186,8 @@ const pt = computed(() => ({
                 </div>
             </div>
 
-            <!-- The only scrolling region. -->
-            <div class="min-h-0 flex-1 overflow-y-auto px-4">
+            <!-- The only scrolling region, unless `flush` hands scrolling to the body's child. -->
+            <div :class="bodyClass">
                 <slot />
             </div>
 

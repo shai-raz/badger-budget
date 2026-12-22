@@ -29,7 +29,7 @@ function setCoarsePointer(coarse: boolean) {
 }
 
 // The Drawer teleports to <body>, so the sheet is read from the document.
-const mountSheet = async (props: { hideTitle?: boolean; keyboardAware?: boolean } = {}) => {
+const mountSheet = async (props: { hideTitle?: boolean; keyboardAware?: boolean; flush?: boolean } = {}) => {
     const wrapper = await mountSuspended(BottomSheet, {
         props: { title: "Period", visible: true, ...props },
         slots: {
@@ -122,6 +122,27 @@ describe("BottomSheet", () => {
         expect(sheet()?.getAttribute("aria-label")).toBe("Period");
         expect(sheet()?.textContent).not.toContain("Period");
         expect(sheet()?.textContent).toContain("Body text");
+    });
+
+    describe("flush", () => {
+        // The body is the parent of the slot content.
+        const body = () => sheet()?.querySelector("p")?.parentElement ?? null;
+
+        it("keeps the padded, scrolling body by default", async () => {
+            await mountSheet();
+
+            expect(body()?.classList.contains("px-4")).toBe(true);
+            expect(body()?.classList.contains("overflow-y-auto")).toBe(true);
+        });
+
+        it("renders an unpadded, non-scrolling body so the child owns the scroll and gutters", async () => {
+            await mountSheet({ flush: true });
+
+            expect(body()?.classList.contains("px-4")).toBe(false);
+            expect(body()?.classList.contains("overflow-y-auto")).toBe(false);
+            expect(body()?.classList.contains("overflow-hidden")).toBe(true);
+            expect(body()?.classList.contains("flex-1")).toBe(true);
+        });
     });
 
     it("unmounts the sheet when visible is set to false", async () => {
