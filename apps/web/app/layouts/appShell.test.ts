@@ -111,6 +111,11 @@ describe("app shell viewport contract", () => {
         expect(layout).toContain('import CashFollowupToast from "~/components/transactions/CashFollowupToast.vue"');
     });
 
+    // Same reason for CategoryUndoToast (auto-registered as TransactionsCategoryUndoToast).
+    it("imports CategoryUndoToast explicitly in the layout", () => {
+        expect(layout).toContain('import CategoryUndoToast from "~/components/transactions/CategoryUndoToast.vue"');
+    });
+
     // Same reason: Nuxt would auto-register it as LayoutUpgradeToast, so the bare tag would not resolve.
     it("imports UpgradeToast explicitly and mounts it once in the layout", () => {
         expect(layout).toContain('import UpgradeToast from "~/components/layout/UpgradeToast.vue"');

@@ -3,6 +3,7 @@ import type { ITransactionResponse } from "@badger/types";
 import TransactionRow from "./TransactionRow.vue";
 import ListFooter from "./ListFooter.vue";
 import TransactionActionsHost from "./TransactionActionsHost.vue";
+import CategoryQuickChange from "./CategoryQuickChange.vue";
 import { transactionCountText } from "../../utils/transactionCount";
 
 interface Props {
@@ -53,6 +54,10 @@ useIntersectionObserver(
 // Shared overflow menu + Edit / Create rule / Mark Card Payoff modals. The custom
 // rows have no inline pencil, so every action is surfaced through the menu.
 const actionsHost = ref<InstanceType<typeof TransactionActionsHost> | null>(null);
+
+// The avatar's quick category picker (popover at md+, sheet below). Rows report which one is open so its avatar
+// keeps the open-state ring.
+const quickChange = ref<InstanceType<typeof CategoryQuickChange> | null>(null);
 
 const handleTransactionClick = (transaction: ITransactionResponse) => {
     emit("transactionClick", transaction);
@@ -121,8 +126,11 @@ defineExpose({ scrollToTop, getScrollTop, scrollToOffset });
                     :key="transaction.id"
                     :transaction="transaction"
                     :clickable="clickable"
+                    quick-category
+                    :category-picker-open="quickChange?.activeTransactionId === transaction.id"
                     @click="handleTransactionClick"
                     @menu-toggle="handleMenuToggle"
+                    @category-click="quickChange?.open($event.event, $event.transaction)"
                 />
 
                 <!-- Footer states live inside the bordered container (loading /
@@ -145,5 +153,6 @@ defineExpose({ scrollToTop, getScrollTop, scrollToOffset });
         <!-- Overlays only (popup menu + modals, all teleported to body), so this
              contributes no flex item and no layout of its own. -->
         <TransactionActionsHost ref="actionsHost" />
+        <CategoryQuickChange ref="quickChange" />
     </div>
 </template>
