@@ -328,7 +328,11 @@ describe("BottomSheet", () => {
                 await flushPromises();
                 expect(sheet()?.classList.contains("transition-[height,margin-bottom]")).toBe(true);
 
+                // The 150ms transition has finished, but the window holds a few frames longer so it isn't cut short.
                 vi.advanceTimersByTime(150);
+                await flushPromises();
+                expect(sheet()?.classList.contains("transition-[height,margin-bottom]")).toBe(true);
+                vi.advanceTimersByTime(50);
                 await flushPromises();
                 expect(sheet()?.classList.contains("transition-none")).toBe(true);
 
@@ -352,7 +356,7 @@ describe("BottomSheet", () => {
                 textInput()?.focus();
                 await flushPromises();
                 await openKeyboard();
-                vi.advanceTimersByTime(150);
+                vi.advanceTimersByTime(200);
                 await flushPromises();
 
                 await closeKeyboard();

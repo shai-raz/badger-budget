@@ -67,9 +67,11 @@ let animateTimer: ReturnType<typeof setTimeout> | undefined;
 watch(sheetGrow, () => {
     animate.value = true;
     clearTimeout(animateTimer);
+    // The timer starts before the style recalc that starts the CSS transition, so it gets a few frames of slack;
+    // ending at exactly SHEET_ANIMATION_MS would cut the transition's last pixels.
     animateTimer = setTimeout(() => {
         animate.value = false;
-    }, SHEET_ANIMATION_MS);
+    }, SHEET_ANIMATION_MS + 50);
 });
 
 function setTextFocused(focused: boolean) {
