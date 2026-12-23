@@ -432,6 +432,8 @@ describe("SyncRunDialog imported transactions", () => {
         expect(button?.getAttribute("aria-expanded")).toBe("false");
         expect(button?.querySelector(".pi-chevron-right")).not.toBeNull();
         expect(button?.textContent).toContain("3 new");
+        // A native button, not PrimeVue's Button, which a dynamic `button` tag would resolve to.
+        expect(button?.classList.contains("p-button")).toBe(false);
     });
 
     it("shows No new with no button for a success row that added nothing", async () => {

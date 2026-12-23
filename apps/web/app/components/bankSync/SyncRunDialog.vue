@@ -111,17 +111,6 @@ const rowRight = (job: IScraperJob): string => {
     return newCountLabel(jobNewCount(job));
 };
 
-// Expandable rows are buttons; the rest are plain divs with the same layout.
-const rowAttrs = (job: IScraperJob) =>
-    jobIsExpandable(job)
-        ? {
-              type: "button",
-              "aria-expanded": openIds.value.has(job.id) ? "true" : "false",
-              "aria-controls": `sync-run-job-${job.id}`,
-              onClick: () => toggleExpanded(job.id),
-          }
-        : {};
-
 // Actions close the dialog first and run once it has hidden, so two dialogs never stack.
 const afterHide = ref<(() => void) | null>(null);
 const closeThen = (next: () => void) => {
@@ -170,6 +159,7 @@ const onVisibleChange = (value: boolean) => {
         :draggable="false"
         :header="title"
         :style="{ width: '35rem' }"
+        :pt="{ header: 'max-md:px-4', content: 'max-md:px-4', footer: 'max-md:px-4' }"
         @update:visible="onVisibleChange"
         @after-hide="onAfterHide"
     >
@@ -188,25 +178,23 @@ const onVisibleChange = (value: boolean) => {
                 <span>{{ summary.text }}</span>
             </div>
 
-            <ul class="flex flex-col divide-y divide-surface-200 dark:divide-surface-700">
+            <ul class="flex flex-col divide-y max-md:-mx-4 divide-surface-200 dark:divide-surface-700">
                 <li
                     v-for="job in run.scraperJobs"
                     :key="job.id"
                 >
-                    <component
-                        :is="jobIsExpandable(job) ? 'button' : 'div'"
-                        v-bind="rowAttrs(job)"
-                        class="flex w-full items-center gap-[10px] py-3 text-left max-md:min-h-[60px] max-md:py-[10px]"
+                    <!-- Explicit button and div, not a `:is` string: Vue resolves 'button' to PrimeVue's registered Button. -->
+                    <button
+                        v-if="jobIsExpandable(job)"
+                        type="button"
+                        :aria-expanded="openIds.has(job.id) ? 'true' : 'false'"
+                        :aria-controls="`sync-run-job-${job.id}`"
+                        class="flex w-full items-center gap-[10px] py-3 text-left max-md:min-h-[60px] max-md:px-4 max-md:py-[10px]"
+                        @click="toggleExpanded(job.id)"
                     >
                         <i
-                            v-if="jobIsExpandable(job)"
                             class="pi pi-chevron-right w-4 shrink-0 text-muted-color transition-transform"
                             :class="{ 'rotate-90': openIds.has(job.id) }"
-                            aria-hidden="true"
-                        />
-                        <span
-                            v-else
-                            class="w-4 shrink-0"
                             aria-hidden="true"
                         />
                         <span class="min-w-0 flex-1">
@@ -237,13 +225,29 @@ const onVisibleChange = (value: boolean) => {
                             class="shrink-0 text-[13px] text-muted-color"
                             >{{ rowRight(job) }}</span
                         >
-                    </component>
+                    </button>
+                    <div
+                        v-else
+                        class="flex w-full items-center gap-[10px] py-3 text-left max-md:min-h-[60px] max-md:px-4 max-md:py-[10px]"
+                    >
+                        <span
+                            class="w-4 shrink-0"
+                            aria-hidden="true"
+                        />
+                        <span class="min-w-0 flex-1">
+                            <span class="block truncate text-sm font-semibold">{{ job.displayName }}</span>
+                            <span class="block truncate text-xs text-muted-color">{{
+                                providerName(job.companyId)
+                            }}</span>
+                        </span>
+                        <span class="shrink-0 text-[13px] text-muted-color">{{ rowRight(job) }}</span>
+                    </div>
 
                     <!-- The guide line sits on the non-scrolling outer block, so it stays put while the list scrolls. -->
                     <div
                         v-if="openIds.has(job.id) && jobIsExpandable(job)"
                         :id="`sync-run-job-${job.id}`"
-                        class="ml-[7px] flex flex-col pb-[14px]"
+                        class="ml-[7px] flex flex-col pb-[14px] max-md:ml-[23px] max-md:mr-4"
                     >
                         <div
                             v-if="job.status === 'failed'"
@@ -333,7 +337,7 @@ const onVisibleChange = (value: boolean) => {
             <Button
                 label="Close"
                 severity="secondary"
-                class="ml-auto"
+                class="ml-auto max-md:w-full"
                 @click="close"
             />
         </template>
