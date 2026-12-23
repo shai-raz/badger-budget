@@ -34,7 +34,7 @@ describe("BankSyncService passkeys", () => {
         syncPasskey: { findMany: jest.fn(), count: jest.fn(), create: jest.fn(), deleteMany: jest.fn() },
         autoSyncCredential: { deleteMany: jest.fn() },
         autoSyncGrant: { deleteMany: jest.fn() },
-        transaction: { groupBy: jest.fn().mockResolvedValue([]) },
+        transaction: { groupBy: jest.fn().mockResolvedValue([]), findMany: jest.fn() },
         $transaction: jest.fn(),
     };
 
@@ -580,6 +580,95 @@ describe("BankSyncService passkeys", () => {
                 }),
             );
             expect(page.items.map((j) => j.scraperJobs[0].linkedTransactionCount)).toEqual([1, 3]);
+        });
+    });
+
+    describe("listImportedTransactions", () => {
+        const row = (overrides: Record<string, unknown> = {}) => ({
+            id: "t1",
+            description: "Coffee",
+            transactionDate: new Date("2026-12-20T00:00:00.000Z"),
+            amount: new Prisma.Decimal("-12.50"),
+            type: "expense",
+            transferDirection: null,
+            deletedAt: null,
+            currency: { code: "ILS" },
+            ...overrides,
+        });
+
+        beforeEach(() => {
+            mockPrisma.scraperJob.findFirst.mockResolvedValue({ id: "s1" });
+            mockPrisma.transaction.findMany.mockResolvedValue([]);
+        });
+
+        it("404s when the scraper job is not in this sync job for this user", async () => {
+            mockPrisma.scraperJob.findFirst.mockResolvedValue(null);
+
+            await expect(service.listImportedTransactions(userId, "job-1", "s1")).rejects.toThrow(
+                new NotFoundException("Job not found"),
+            );
+            expect(mockPrisma.scraperJob.findFirst).toHaveBeenCalledWith({
+                where: { id: "s1", syncJobId: "job-1", syncJob: { userId } },
+                select: { id: true },
+            });
+            expect(mockPrisma.transaction.findMany).not.toHaveBeenCalled();
+        });
+
+        it("queries non-mirror rows of the user and this scraper job, without filtering deleted ones", async () => {
+            await service.listImportedTransactions(userId, "job-1", "s1");
+
+            const args = mockPrisma.transaction.findMany.mock.calls[0][0];
+            expect(args.where).toEqual({ scraperJobId: "s1", userId, counterpartOfId: null });
+            expect(args.where).not.toHaveProperty("deletedAt");
+        });
+
+        it("orders by transaction date, then created time, then id, newest first", async () => {
+            await service.listImportedTransactions(userId, "job-1", "s1");
+
+            expect(mockPrisma.transaction.findMany).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    orderBy: [{ transactionDate: "desc" }, { createdAt: "desc" }, { id: "desc" }],
+                }),
+            );
+        });
+
+        it("maps rows to the response shape: numeric amount, currency code, deleted flag", async () => {
+            mockPrisma.transaction.findMany.mockResolvedValue([
+                row(),
+                row({
+                    id: "t2",
+                    amount: new Prisma.Decimal("300.00"),
+                    type: "transfer",
+                    transferDirection: "in",
+                    deletedAt: new Date(),
+                }),
+            ]);
+
+            const result = await service.listImportedTransactions(userId, "job-1", "s1");
+
+            expect(result).toEqual([
+                {
+                    id: "t1",
+                    description: "Coffee",
+                    transactionDate: new Date("2026-12-20T00:00:00.000Z"),
+                    amount: -12.5,
+                    currencyCode: "ILS",
+                    type: "expense",
+                    transferDirection: null,
+                    deleted: false,
+                },
+                {
+                    id: "t2",
+                    description: "Coffee",
+                    transactionDate: new Date("2026-12-20T00:00:00.000Z"),
+                    amount: 300,
+                    currencyCode: "ILS",
+                    type: "transfer",
+                    transferDirection: "in",
+                    deleted: true,
+                },
+            ]);
+            expect(result[0]).not.toHaveProperty("deletedAt");
         });
     });
 

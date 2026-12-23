@@ -30,6 +30,7 @@ import {
 import { syncErrorCodeOf, withSyncErrorCode } from "./sync-error-code.util";
 import { CredentialSource, pinCredentialSource, SyncJobSummary } from "./credential-source";
 import { PinAttemptLimiter } from "./pin-attempt-limiter";
+import type { ISyncImportedTransaction } from "@badger/types";
 
 const CONNECTION_SELECT = {
     id: true,
@@ -798,5 +799,42 @@ export class BankSyncService {
             items: page.map((job) => toSyncJobResponse(job, counts)),
             nextCursor: rows.length > limit ? rows[limit - 1].id : null,
         };
+    }
+
+    /** Transactions one scraper job inserted, mirrors excluded, deleted ones included (flagged). */
+    async listImportedTransactions(
+        userId: string,
+        jobId: string,
+        scraperJobId: string,
+    ): Promise<ISyncImportedTransaction[]> {
+        const job = await this.prisma.scraperJob.findFirst({
+            where: { id: scraperJobId, syncJobId: jobId, syncJob: { userId } },
+            select: { id: true },
+        });
+        if (!job) throw new NotFoundException("Job not found");
+        const rows = await this.prisma.transaction.findMany({
+            where: { scraperJobId, userId, counterpartOfId: null },
+            orderBy: [{ transactionDate: "desc" }, { createdAt: "desc" }, { id: "desc" }],
+            select: {
+                id: true,
+                description: true,
+                transactionDate: true,
+                amount: true,
+                type: true,
+                transferDirection: true,
+                deletedAt: true,
+                currency: { select: { code: true } },
+            },
+        });
+        return rows.map((row) => ({
+            id: row.id,
+            description: row.description,
+            transactionDate: row.transactionDate,
+            amount: Number(row.amount),
+            currencyCode: row.currency.code,
+            type: row.type as ISyncImportedTransaction["type"],
+            transferDirection: row.transferDirection as ISyncImportedTransaction["transferDirection"],
+            deleted: row.deletedAt !== null,
+        }));
     }
 }
