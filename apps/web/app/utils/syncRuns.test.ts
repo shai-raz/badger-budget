@@ -44,6 +44,7 @@ function scraperJob(overrides: Partial<IScraperJob> = {}): IScraperJob {
         status: "success",
         transactionsSynced: 0,
         accountsSynced: 0,
+        linkedTransactionCount: 0,
         error: null,
         errorCode: null,
         startedAt: START,

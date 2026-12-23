@@ -34,6 +34,7 @@ describe("BankSyncService passkeys", () => {
         syncPasskey: { findMany: jest.fn(), count: jest.fn(), create: jest.fn(), deleteMany: jest.fn() },
         autoSyncCredential: { deleteMany: jest.fn() },
         autoSyncGrant: { deleteMany: jest.fn() },
+        transaction: { groupBy: jest.fn().mockResolvedValue([]) },
         $transaction: jest.fn(),
     };
 
@@ -496,6 +497,89 @@ describe("BankSyncService passkeys", () => {
             const page = await service.listJobs(userId, { limit: 5 });
 
             expect(page.items[0].scraperJobs[0].errorCode).toBe("UNKNOWN");
+        });
+    });
+
+    describe("linkedTransactionCount", () => {
+        const syncJob = (id: string, scraperJobIds: string[]) => ({
+            id,
+            userId,
+            status: "success",
+            scraperJobs: scraperJobIds.map((sid) => ({ id: sid, status: "success", errorCode: null })),
+        });
+
+        beforeEach(() => {
+            mockPrisma.transaction.groupBy.mockResolvedValue([]);
+        });
+
+        it("getJob counts per scraper job and defaults a missing one to 0", async () => {
+            mockPrisma.syncJob.findFirst.mockResolvedValue(syncJob("job-1", ["s1", "s2"]));
+            mockPrisma.transaction.groupBy.mockResolvedValue([{ scraperJobId: "s1", _count: { _all: 4 } }]);
+
+            const job = await service.getJob(userId, "job-1");
+
+            expect(job.scraperJobs.map((s) => s.linkedTransactionCount)).toEqual([4, 0]);
+        });
+
+        it("groupBy scopes to the user, non-mirror rows and the job's scraper ids", async () => {
+            mockPrisma.syncJob.findFirst.mockResolvedValue(syncJob("job-1", ["s1", "s2"]));
+
+            await service.getJob(userId, "job-1");
+
+            expect(mockPrisma.transaction.groupBy).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    by: ["scraperJobId"],
+                    where: { userId, scraperJobId: { in: ["s1", "s2"] }, counterpartOfId: null },
+                    _count: { _all: true },
+                }),
+            );
+        });
+
+        it("getJob skips groupBy when the job has no scraper jobs", async () => {
+            mockPrisma.syncJob.findFirst.mockResolvedValue(syncJob("job-1", []));
+
+            const job = await service.getJob(userId, "job-1");
+
+            expect(job.scraperJobs).toEqual([]);
+            expect(mockPrisma.transaction.groupBy).not.toHaveBeenCalled();
+        });
+
+        it("getActiveJob includes counts", async () => {
+            mockPrisma.syncJob.findFirst.mockResolvedValue(syncJob("job-1", ["s1"]));
+            mockPrisma.transaction.groupBy.mockResolvedValue([{ scraperJobId: "s1", _count: { _all: 2 } }]);
+
+            const job = await service.getActiveJob(userId);
+
+            expect(job?.scraperJobs[0].linkedTransactionCount).toBe(2);
+        });
+
+        it("getActiveJob returns null without querying counts when no job is active", async () => {
+            mockPrisma.syncJob.findFirst.mockResolvedValue(null);
+
+            expect(await service.getActiveJob(userId)).toBeNull();
+            expect(mockPrisma.transaction.groupBy).not.toHaveBeenCalled();
+        });
+
+        it("listJobs makes one groupBy for the returned page and counts only kept rows", async () => {
+            mockPrisma.syncJob.findMany.mockResolvedValue([
+                syncJob("job-1", ["s1"]),
+                syncJob("job-2", ["s2"]),
+                syncJob("job-3", ["s3"]),
+            ]);
+            mockPrisma.transaction.groupBy.mockResolvedValue([
+                { scraperJobId: "s1", _count: { _all: 1 } },
+                { scraperJobId: "s2", _count: { _all: 3 } },
+            ]);
+
+            const page = await service.listJobs(userId, { limit: 2 });
+
+            expect(mockPrisma.transaction.groupBy).toHaveBeenCalledTimes(1);
+            expect(mockPrisma.transaction.groupBy).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    where: expect.objectContaining({ scraperJobId: { in: ["s1", "s2"] } }),
+                }),
+            );
+            expect(page.items.map((j) => j.scraperJobs[0].linkedTransactionCount)).toEqual([1, 3]);
         });
     });
 

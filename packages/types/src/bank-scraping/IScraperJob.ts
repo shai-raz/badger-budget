@@ -11,6 +11,8 @@ export interface IScraperJob {
     status: ScraperJobStatus;
     transactionsSynced: number;
     accountsSynced: number;
+    /** Non-mirror transactions this job inserted that are still stored, deleted ones included. Decides whether the dialog can list them. */
+    linkedTransactionCount: number;
     error: string | null;
     /** Classified failure; null when the job succeeded or has not finished. */
     errorCode: SyncErrorCode | null;

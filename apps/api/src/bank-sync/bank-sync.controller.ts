@@ -154,8 +154,9 @@ export class BankSyncController {
     @Get("sync/jobs/:id")
     @ApiOperation({ summary: "Get a sync job by ID" })
     @ApiResponse({ status: 200, description: "Sync job details" })
+    @ApiResponse({ status: 400, description: "Invalid sync job ID" })
     @ApiResponse({ status: 404, description: "Sync job not found" })
-    async getJob(@CurrentUser() user: any, @Param("id") id: string) {
+    async getJob(@CurrentUser() user: any, @Param("id", ParseUUIDPipe) id: string) {
         return this.bankSyncService.getJob(user.id, id);
     }
 }
