@@ -110,7 +110,7 @@ describe("transaction page delete", () => {
         const push = vi.spyOn(router, "push").mockResolvedValue(undefined as never);
         const wrapper = await mountPage();
         await flushPromises();
-        setBackEntry("/transactions?sync=run-1");
+        setBackEntry("/bank-connections/history?sync=run-1");
         expect(deleteButton(wrapper)).toBeDefined();
 
         await deleteButton(wrapper)?.trigger("click");
