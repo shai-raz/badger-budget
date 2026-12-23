@@ -42,7 +42,7 @@ const addResult = (toast: ReturnType<typeof useToast>, summary: string, data: Sy
 };
 
 beforeEach(() => {
-    useSyncRunDialog().state.value = { visible: false, jobId: null, expandConnectionId: null };
+    useSyncRunDialog().state.value = { jobId: null, expandConnectionId: null };
 });
 
 afterEach(() => {
@@ -62,7 +62,8 @@ describe("SyncResultToast", () => {
         link!.click();
 
         expect(removeGroup).toHaveBeenCalledWith(SYNC_RESULT_TOAST_GROUP);
-        expect(useSyncRunDialog().state.value).toEqual({ visible: true, jobId: "run-9", expandConnectionId: null });
+        expect(useSyncRunDialog().visible.value).toBe(true);
+        expect(useSyncRunDialog().state.value).toEqual({ jobId: "run-9", expandConnectionId: null });
     });
 
     it("shows no See why link for a toast that has no failure to explain", async () => {

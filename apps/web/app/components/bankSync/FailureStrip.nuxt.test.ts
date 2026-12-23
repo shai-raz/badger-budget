@@ -50,7 +50,7 @@ const bodyButton = (wrapper: VueWrapper, code: ErrorCode) =>
 beforeEach(() => {
     vi.clearAllMocks();
     flow.busy!.value = false;
-    useSyncRunDialog().state.value = { visible: false, jobId: null, expandConnectionId: null };
+    useSyncRunDialog().state.value = { jobId: null, expandConnectionId: null };
     useConnectionEditor().state.value = { visible: false, connection: null, updateLogin: false };
 });
 
@@ -135,8 +135,8 @@ describe("FailureStrip", () => {
 
         bodyButton(wrapper, "INVALID_PASSWORD").trigger("click");
 
+        expect(useSyncRunDialog().visible.value).toBe(true);
         expect(useSyncRunDialog().state.value).toEqual({
-            visible: true,
             jobId: "run-1",
             expandConnectionId: "conn-b",
         });

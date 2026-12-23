@@ -89,7 +89,7 @@ describe("sync history page", () => {
         await wrapper.findAll("tbody tr")[0]!.trigger("click");
 
         const dialog = useSyncRunDialog().state.value;
-        expect(dialog.visible).toBe(true);
+        expect(useSyncRunDialog().visible.value).toBe(true);
         expect(dialog.jobId).toBe("live");
         expect(dialog.expandConnectionId).toBeNull();
     });
