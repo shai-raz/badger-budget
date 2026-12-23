@@ -259,6 +259,7 @@ model Transaction {
   counterpartOfId String?      @unique @map("counterpart_of_id") @db.Uuid
   counterpartOf   Transaction? @relation("TransferCounterpart", fields: [counterpartOfId], references: [id], onDelete: Cascade)
   counterpart     Transaction? @relation("TransferCounterpart")
+  scraperJobId String?   @map("scraper_job_id") @db.Uuid
 
   user             User      @relation(fields: [userId], references: [id], onDelete: Cascade)
   account          Account   @relation(fields: [accountId], references: [id], onDelete: Cascade)
@@ -266,6 +267,7 @@ model Transaction {
   category         Category? @relation(fields: [categoryId], references: [id], onDelete: SetNull)
   currency         Currency  @relation("transaction_currency", fields: [currencyId], references: [id])
   originalCurrency Currency? @relation("transaction_original_currency", fields: [originalCurrencyId], references: [id])
+  scraperJob       ScraperJob? @relation(fields: [scraperJobId], references: [id], onDelete: SetNull)
   conversions      TransactionConversion[]
   attachments      TransactionAttachment[]
   reimburses       ReimbursementAllocation[] @relation("ReimbursementIncome") // allocations where this row is the income
@@ -283,6 +285,7 @@ model Transaction {
   @@index([userId, transactionDate])
   @@index([userId, hidden, transactionDate])
   @@index([accountId, transactionDate])
+  @@index([scraperJobId])
   @@map("transactions")
 }
 
@@ -577,6 +580,7 @@ model ScraperJob {
   syncJob           SyncJob            @relation(fields: [syncJobId], references: [id], onDelete: Cascade)
   scraperConnection ScraperConnection? @relation(fields: [scraperConnectionId], references: [id], onDelete: SetNull)
   balanceSnapshots  AccountBalanceSnapshot[]
+  transactions      Transaction[]
 
   @@index([syncJobId])
   @@index([scraperConnectionId, finishedAt])
