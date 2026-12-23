@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canGoBackTo, resolveHeaderLeading } from "./pageHeader";
+import { canGoBackTo, historyEntryHasSyncDialog, resolveHeaderLeading } from "./pageHeader";
 
 describe("resolveHeaderLeading", () => {
     it("shows back on child pages at every breakpoint", () => {
@@ -39,5 +39,35 @@ describe("canGoBackTo", () => {
         expect(canGoBackTo(null, "/transactions")).toBe(false);
         expect(canGoBackTo(42, "/transactions")).toBe(false);
         expect(canGoBackTo("", "/transactions")).toBe(false);
+    });
+});
+
+describe("historyEntryHasSyncDialog", () => {
+    it("is true when the entry opens a sync dialog", () => {
+        expect(historyEntryHasSyncDialog("/transactions?from=2026-07&sync=abc")).toBe(true);
+    });
+
+    it("is true when the sync param is alongside a hash", () => {
+        expect(historyEntryHasSyncDialog("/transactions?sync=abc&open=x#list")).toBe(true);
+    });
+
+    it("is false without a sync param", () => {
+        expect(historyEntryHasSyncDialog("/transactions?from=2026-07")).toBe(false);
+        expect(historyEntryHasSyncDialog("/transactions")).toBe(false);
+    });
+
+    it("is false when the sync param is empty", () => {
+        expect(historyEntryHasSyncDialog("/bank-connections/history?sync=")).toBe(false);
+    });
+
+    it("ignores a sync-looking fragment after the hash", () => {
+        expect(historyEntryHasSyncDialog("/transactions#sync=abc")).toBe(false);
+    });
+
+    it("is false for values that are not a non-empty string", () => {
+        expect(historyEntryHasSyncDialog(undefined)).toBe(false);
+        expect(historyEntryHasSyncDialog(null)).toBe(false);
+        expect(historyEntryHasSyncDialog(42)).toBe(false);
+        expect(historyEntryHasSyncDialog("")).toBe(false);
     });
 });
