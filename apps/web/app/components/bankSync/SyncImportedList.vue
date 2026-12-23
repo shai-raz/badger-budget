@@ -56,8 +56,9 @@ const showFade = computed(() => overflowing.value && !arrivedState.bottom);
         </div>
     </div>
 
+    <!-- Only when nothing is cached: a failed background refetch keeps the loaded list on screen. -->
     <p
-        v-else-if="isError"
+        v-else-if="isError && !data"
         class="text-sm text-[var(--p-sync-error-color)]"
     >
         Couldn't load these transactions.
@@ -67,9 +68,11 @@ const showFade = computed(() => overflowing.value && !arrivedState.bottom);
         v-else
         class="relative"
     >
+        <!-- The cap is seven lines plus their hairlines: 7 × 40px + 6px = 286px on desktop, 7 × 46px + 6px = 328px on mobile.
+             A smaller cap makes a seven-line list scroll and show the fade. -->
         <div
             ref="scrollEl"
-            class="max-h-[288px] overflow-y-auto overscroll-contain max-md:max-h-[322px]"
+            class="max-h-[288px] overflow-y-auto overscroll-contain max-md:max-h-[328px]"
         >
             <ul class="divide-y divide-surface-200 dark:divide-surface-700">
                 <li
