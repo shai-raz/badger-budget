@@ -548,6 +548,7 @@ export class BankSyncService {
                         userId,
                         candidates,
                         defaultCurrencyCode,
+                        scraperJobId,
                     );
 
                     totalTransactions += result.transactionsSynced;

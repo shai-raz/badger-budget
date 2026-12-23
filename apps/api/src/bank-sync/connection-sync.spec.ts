@@ -77,7 +77,7 @@ describe("Connection sync", () => {
             data: expect.objectContaining({ scraperConnectionId: connection.id, syncJobId: "job-1" }),
         });
         expect(scraper.scrapeConnection).toHaveBeenCalledWith("hapoalim", { username: "bank-user" }, 30);
-        expect(importer.importTransactions).toHaveBeenCalledWith("user-1", [], "ILS");
+        expect(importer.importTransactions).toHaveBeenCalledWith("user-1", [], "ILS", "child-1");
         expect(prisma.syncJob.update).toHaveBeenLastCalledWith({
             where: { id: "job-1" },
             data: expect.objectContaining({ status: "success", transactionsSynced: 2 }),

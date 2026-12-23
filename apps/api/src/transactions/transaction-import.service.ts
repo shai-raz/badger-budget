@@ -82,10 +82,14 @@ export class TransactionImportService {
         private readonly cardPayoffPatternsService: CardPayoffPatternsService,
     ) {}
 
+    /**
+     * `scraperJobId` is stamped only on rows this call inserts; dedup matches and date-healed rows keep theirs.
+     */
     async importTransactions(
         userId: string,
         candidates: ImportCandidate[],
         defaultCurrencyCode?: string,
+        scraperJobId?: string,
     ): Promise<SyncResultDto> {
         const result: SyncResultDto = {
             success: false,
@@ -320,6 +324,7 @@ export class TransactionImportService {
                     paymentType: candidate.paymentType || null,
                     transactionDate: candidate.transactionDate,
                     postedDate: candidate.postedDate,
+                    scraperJobId: scraperJobId ?? null,
                 });
 
                 if (transactionsToCreate.length >= BATCH_SIZE) await flush();
