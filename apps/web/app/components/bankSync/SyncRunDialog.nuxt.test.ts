@@ -361,6 +361,24 @@ describe("SyncRunDialog URL state", () => {
         await vi.waitFor(() => expect(routeQuery().open).toBeUndefined());
     });
 
+    it("writes open, toggle and close with replace, so Back cannot reopen the dialog", async () => {
+        const push = vi.spyOn(useRouter(), "push");
+        const replace = vi.spyOn(useRouter(), "replace");
+        try {
+            await openDialog();
+            failedRowButton("Leumi")?.click();
+            await vi.waitFor(() => expect(routeQuery().open).toBe("job-c"));
+            actionButton("Close")?.click();
+            await vi.waitFor(() => expect(routeQuery().sync).toBeUndefined());
+
+            expect(push).not.toHaveBeenCalled();
+            expect(replace).toHaveBeenCalled();
+        } finally {
+            push.mockRestore();
+            replace.mockRestore();
+        }
+    });
+
     it("shows the load error at once for a 404, without retrying", async () => {
         api.getSyncJob.mockRejectedValue(Object.assign(new Error("Not Found"), { response: { status: 404 } }));
         const wrapper = await mountSuspended(SyncRunDialog);
