@@ -3,7 +3,7 @@ import { mountSuspended } from "@nuxt/test-utils/runtime";
 import { useNuxtApp, useRouter } from "#app";
 import { flushPromises, type VueWrapper } from "@vue/test-utils";
 import { nextTick, type Ref } from "vue";
-import type { IScraperConnectionResponse, IScraperJob, ISyncJob } from "@badger/types";
+import type { IScraperConnectionResponse, IScraperJob, ISyncImportedTransaction, ISyncJob } from "@badger/types";
 import SyncRunDialog from "./SyncRunDialog.vue";
 import { useSyncRunDialog } from "../../composables/bankSync/useSyncRunDialog";
 import { syncErrorCopy } from "../../utils/syncErrors";
@@ -11,6 +11,7 @@ import { syncErrorCopy } from "../../utils/syncErrors";
 const api = vi.hoisted(() => ({
     getSyncJob: vi.fn(),
     getScraperConnections: vi.fn(),
+    getSyncImportedTransactions: vi.fn(),
 }));
 const toastAdd = vi.hoisted(() => vi.fn());
 const flow = vi.hoisted(() => ({ requestSync: vi.fn(), busy: null as Ref<boolean> | null }));
@@ -129,6 +130,7 @@ beforeEach(async () => {
     await useRouter().replace({ query: {} });
     api.getSyncJob.mockResolvedValue(run);
     api.getScraperConnections.mockResolvedValue(connections);
+    api.getSyncImportedTransactions.mockResolvedValue([]);
 });
 
 afterEach(() => {
@@ -388,5 +390,196 @@ describe("SyncRunDialog URL state", () => {
 
         await vi.waitFor(() => expect(document.body.textContent).toContain("Couldn't load this sync."));
         expect(api.getSyncJob).toHaveBeenCalledTimes(1);
+    });
+});
+
+const imported = (id: string): ISyncImportedTransaction => ({
+    id,
+    description: `Purchase ${id}`,
+    transactionDate: new Date("2026-03-01T00:00:00Z"),
+    amount: 20,
+    currencyCode: "ILS",
+    type: "expense",
+    transferDirection: null,
+    deleted: false,
+});
+const importedRows = (count: number) => Array.from({ length: count }, (_, i) => imported(`t-${i}`));
+
+// Renders a run with the given scraper jobs and waits for its rows.
+async function openRun(scraperJobs: IScraperJob[]) {
+    api.getSyncJob.mockResolvedValue({ ...run, scraperJobs });
+    const wrapper = await mountSuspended(SyncRunDialog);
+    mounted.push(wrapper);
+    useSyncRunDialog().open("run-1");
+    await vi.waitFor(() => expect(rowFor("Visa Cal") ?? rowFor("Hapoalim") ?? rowFor("Leumi")).not.toBeNull());
+    return wrapper;
+}
+
+// A dialog row by the connection name it shows; expandable rows are buttons, the rest plain divs.
+const rowFor = (name: string) =>
+    Array.from(document.body.querySelectorAll("li")).find((li) => li.textContent?.includes(name)) ?? null;
+const rowButtonFor = (name: string) => rowFor(name)?.querySelector("button") ?? null;
+const listLines = (jobId: string) => document.querySelectorAll(`#sync-run-job-${jobId} li`);
+const OLDER_NOTE = "The list of transactions isn't available for this sync.";
+
+describe("SyncRunDialog imported transactions", () => {
+    it("shows N new and a chevron on a success row with linked transactions", async () => {
+        await openRun([
+            scraperJob({ id: "job-a", displayName: "Visa Cal", transactionsSynced: 12, linkedTransactionCount: 3 }),
+        ]);
+
+        const button = rowButtonFor("Visa Cal");
+        expect(button?.getAttribute("aria-expanded")).toBe("false");
+        expect(button?.querySelector(".pi-chevron-right")).not.toBeNull();
+        expect(button?.textContent).toContain("3 new");
+    });
+
+    it("shows No new with no button for a success row that added nothing", async () => {
+        await openRun([
+            scraperJob({ id: "job-a", displayName: "Visa Cal", transactionsSynced: 0, linkedTransactionCount: 0 }),
+        ]);
+
+        expect(rowFor("Visa Cal")?.textContent).toContain("No new");
+        expect(rowButtonFor("Visa Cal")).toBeNull();
+        expect(document.body.textContent).not.toContain(OLDER_NOTE);
+    });
+
+    it("requests nothing until a row is expanded, then lists its transactions", async () => {
+        api.getSyncImportedTransactions.mockResolvedValue(importedRows(3));
+        await openRun([
+            scraperJob({ id: "job-a", displayName: "Visa Cal", transactionsSynced: 3, linkedTransactionCount: 3 }),
+        ]);
+        expect(api.getSyncImportedTransactions).not.toHaveBeenCalled();
+
+        rowButtonFor("Visa Cal")?.click();
+
+        await vi.waitFor(() => expect(listLines("job-a")).toHaveLength(3));
+        expect(api.getSyncImportedTransactions).toHaveBeenCalledTimes(1);
+        expect(api.getSyncImportedTransactions).toHaveBeenCalledWith("run-1", "job-a");
+        expect(rowButtonFor("Visa Cal")?.getAttribute("aria-expanded")).toBe("true");
+    });
+
+    it("keeps two rows open at once", async () => {
+        api.getSyncImportedTransactions.mockResolvedValue(importedRows(2));
+        await openRun([
+            scraperJob({ id: "job-a", displayName: "Visa Cal", transactionsSynced: 2, linkedTransactionCount: 2 }),
+            scraperJob({
+                id: "job-c",
+                scraperConnectionId: "conn-c",
+                companyId: "leumi",
+                displayName: "Leumi",
+                transactionsSynced: 2,
+                linkedTransactionCount: 2,
+            }),
+        ]);
+
+        rowButtonFor("Visa Cal")?.click();
+        await vi.waitFor(() => expect(rowButtonFor("Visa Cal")?.getAttribute("aria-expanded")).toBe("true"));
+        rowButtonFor("Leumi")?.click();
+
+        await vi.waitFor(() => expect(rowButtonFor("Leumi")?.getAttribute("aria-expanded")).toBe("true"));
+        expect(rowButtonFor("Visa Cal")?.getAttribute("aria-expanded")).toBe("true");
+        await vi.waitFor(() => expect(listLines("job-c")).toHaveLength(2));
+        expect(listLines("job-a")).toHaveLength(2);
+    });
+
+    it("gives an older sync no chevron and shows the note", async () => {
+        await openRun([
+            scraperJob({ id: "job-a", displayName: "Visa Cal", transactionsSynced: 5, linkedTransactionCount: 0 }),
+        ]);
+
+        expect(rowFor("Visa Cal")?.textContent).toContain("5 new");
+        expect(rowButtonFor("Visa Cal")).toBeNull();
+        expect(document.body.textContent).toContain(OLDER_NOTE);
+    });
+
+    it("shows N new beside the error icon and opens a failed row to its error body and list", async () => {
+        api.getSyncImportedTransactions.mockResolvedValue(importedRows(2));
+        await openRun([
+            scraperJob({
+                id: "job-b",
+                scraperConnectionId: "conn-b",
+                companyId: "hapoalim",
+                displayName: "Hapoalim",
+                status: "failed",
+                transactionsSynced: 0,
+                linkedTransactionCount: 2,
+                error: RAW_ERROR,
+                errorCode: "INVALID_PASSWORD",
+            }),
+        ]);
+
+        const button = rowButtonFor("Hapoalim");
+        expect(button?.textContent).toContain("2 new");
+        expect(button?.querySelector(".pi-exclamation-circle")).not.toBeNull();
+
+        button?.click();
+
+        await vi.waitFor(() => expect(listLines("job-b")).toHaveLength(2));
+        expect(document.getElementById("sync-run-job-job-b")?.textContent).toContain(
+            syncErrorCopy("INVALID_PASSWORD").explain,
+        );
+    });
+
+    it("opens a failed row with nothing linked to its error body alone", async () => {
+        await openRun([
+            scraperJob({
+                id: "job-b",
+                scraperConnectionId: "conn-b",
+                companyId: "hapoalim",
+                displayName: "Hapoalim",
+                status: "failed",
+                transactionsSynced: 0,
+                linkedTransactionCount: 0,
+                error: RAW_ERROR,
+                errorCode: "INVALID_PASSWORD",
+            }),
+        ]);
+
+        expect(rowFor("Hapoalim")?.textContent).not.toMatch(/\d+ new|No new/);
+        rowButtonFor("Hapoalim")?.click();
+
+        await vi.waitFor(() => expect(document.body.textContent).toContain(syncErrorCopy("INVALID_PASSWORD").explain));
+        expect(listLines("job-b")).toHaveLength(0);
+        expect(api.getSyncImportedTransactions).not.toHaveBeenCalled();
+    });
+
+    it("lists the linked transactions of an interrupted failed job", async () => {
+        api.getSyncImportedTransactions.mockResolvedValue(importedRows(3));
+        await openRun([
+            scraperJob({
+                id: "job-a",
+                displayName: "Visa Cal",
+                status: "failed",
+                transactionsSynced: 0,
+                linkedTransactionCount: 3,
+                error: "Interrupted",
+                errorCode: "INTERRUPTED",
+            }),
+        ]);
+
+        expect(rowButtonFor("Visa Cal")?.textContent).toContain("3 new");
+        rowButtonFor("Visa Cal")?.click();
+
+        await vi.waitFor(() => expect(listLines("job-a")).toHaveLength(3));
+    });
+
+    it("shows Waiting and Syncing… on pending and running rows, which do not expand", async () => {
+        await openRun([
+            scraperJob({ id: "job-a", displayName: "Visa Cal", status: "pending", transactionsSynced: 0 }),
+            scraperJob({
+                id: "job-c",
+                scraperConnectionId: "conn-c",
+                companyId: "leumi",
+                displayName: "Leumi",
+                status: "running",
+                transactionsSynced: 0,
+            }),
+        ]);
+
+        expect(rowFor("Visa Cal")?.textContent).toContain("Waiting");
+        expect(rowButtonFor("Visa Cal")).toBeNull();
+        expect(rowFor("Leumi")?.textContent).toContain("Syncing…");
+        expect(rowButtonFor("Leumi")).toBeNull();
     });
 });
