@@ -79,7 +79,6 @@ function toConnectionResponse<T extends object>(connection: T, latest: LatestJob
     };
 }
 
-/** Narrows each scraper job's stored `errorCode` to a known code (or null). */
 /** Narrows each scraper job's stored `errorCode` and adds its linked transaction count (0 when absent). */
 function toSyncJobResponse<T extends { scraperJobs: { id: string; errorCode: string | null }[] }>(
     job: T,
