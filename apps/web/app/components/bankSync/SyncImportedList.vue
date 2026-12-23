@@ -87,7 +87,7 @@ const showFade = computed(() => overflowing.value && !arrivedState.bottom);
                         :class="
                             t.deleted
                                 ? 'text-muted-color'
-                                : 'rounded-sm outline-none transition-colors hover:bg-surface-50 focus-visible:ring-2 focus-visible:ring-primary dark:hover:bg-surface-800'
+                                : 'rounded-sm outline-none transition-colors hover:bg-surface-50 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary dark:hover:bg-surface-800'
                         "
                     >
                         <span
