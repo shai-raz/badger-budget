@@ -14,7 +14,7 @@ import {
     transactionTypeSeverity,
 } from "~/components/transactions/formatters";
 import { budgetPeriodLabel } from "~/utils/budget";
-import { canGoBackTo } from "~/utils/pageHeader";
+import { canGoBackTo, historyEntryHasSyncDialog } from "~/utils/pageHeader";
 import { formatCurrency } from "~/utils/currency";
 import { useGetTransaction, useDeleteTransaction } from "~/composables/transactions/useTransactions";
 import { useReimbursementPicker } from "~/composables/transactions/useReimbursementPicker";
@@ -127,7 +127,8 @@ const handleDelete = () => {
         accept: async () => {
             try {
                 await deleteMutation.mutateAsync(transactionId.value);
-                if (canGoBackTo(window.history.state?.back, "/transactions")) router.back();
+                const back = window.history.state?.back;
+                if (canGoBackTo(back, "/transactions") || historyEntryHasSyncDialog(back)) router.back();
                 else router.push("/transactions");
             } catch (deleteError) {
                 console.error("Error deleting transaction:", deleteError);
@@ -142,6 +143,7 @@ const handleDelete = () => {
         <LayoutPageHeader
             title="Transaction"
             back-to="/transactions"
+            back-to-sync-dialog
             :overflow-items="menuItems"
         >
             <template #actions>
