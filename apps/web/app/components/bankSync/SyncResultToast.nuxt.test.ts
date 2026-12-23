@@ -26,8 +26,8 @@ async function mountBoard() {
 
 // The toast renders into a teleport on document.body, outside the wrapper.
 const toastText = () => document.body.textContent ?? "";
-const seeWhyLink = () =>
-    [...document.querySelectorAll("button")].find((button) => button.textContent?.trim() === "See why");
+const linkNamed = (label: string) =>
+    [...document.querySelectorAll("button")].find((button) => button.textContent?.trim() === label);
 
 const addResult = (toast: ReturnType<typeof useToast>, summary: string, data: SyncResultToastData) => {
     const message: ToastMessageOptions & { data: SyncResultToastData } = {
@@ -51,13 +51,13 @@ afterEach(() => {
 });
 
 describe("SyncResultToast", () => {
-    it("opens the run's dialog with every row collapsed, and clears the toast group, from See why", async () => {
+    it("renders the link label from the toast data and opens that run's dialog with every row collapsed, clearing the toast group", async () => {
         const toast = await mountBoard();
         const removeGroup = vi.spyOn(toast, "removeGroup");
-        addResult(toast, "Sync failed", { jobId: "run-9", seeWhy: true });
+        addResult(toast, "Sync failed", { jobId: "run-9", link: "See why" });
         await vi.waitFor(() => expect(toastText()).toContain("Sync failed"));
 
-        const link = seeWhyLink();
+        const link = linkNamed("See why");
         expect(link).toBeDefined();
         link!.click();
 
@@ -66,12 +66,20 @@ describe("SyncResultToast", () => {
         expect(useSyncRunDialog().state.value).toEqual({ jobId: "run-9", expandConnectionId: null });
     });
 
-    it("shows no See why link for a toast that has no failure to explain", async () => {
+    it("renders a custom link label from the toast data", async () => {
         const toast = await mountBoard();
-        addResult(toast, "Sync interrupted", { jobId: "run-10", seeWhy: false });
+        addResult(toast, "Sync complete", { jobId: "run-11", link: "See them" });
+        await vi.waitFor(() => expect(toastText()).toContain("Sync complete"));
+
+        expect(linkNamed("See them")).toBeDefined();
+        expect(linkNamed("See why")).toBeUndefined();
+    });
+
+    it("shows no link for a toast whose link is null", async () => {
+        const toast = await mountBoard();
+        addResult(toast, "Sync interrupted", { jobId: "run-10", link: null });
         await vi.waitFor(() => expect(toastText()).toContain("Sync interrupted"));
 
-        expect(seeWhyLink()).toBeUndefined();
-        expect(toastText()).not.toContain("See why");
+        expect(document.querySelector(".p-toast-detail button")).toBeNull();
     });
 });

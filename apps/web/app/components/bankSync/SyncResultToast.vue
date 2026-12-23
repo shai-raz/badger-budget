@@ -18,7 +18,7 @@ const ICONS: Record<string, string> = {
     error: "pi pi-times-circle",
 };
 
-const seeWhy = (jobId: string) => {
+const openRun = (jobId: string) => {
     toast.removeGroup(SYNC_RESULT_TOAST_GROUP);
     openRunDialog(jobId);
 };
@@ -41,12 +41,12 @@ const seeWhy = (jobId: string) => {
                     <span class="p-toast-detail">
                         {{ message.detail }}
                         <button
-                            v-if="isSyncResultToastData(message.data) && message.data.seeWhy"
+                            v-if="isSyncResultToastData(message.data) && message.data.link"
                             type="button"
                             class="ml-1 cursor-pointer whitespace-nowrap font-semibold text-inherit underline"
-                            @click="seeWhy(message.data.jobId)"
+                            @click="openRun(message.data.jobId)"
                         >
-                            See why
+                            {{ message.data.link }}
                         </button>
                     </span>
                 </div>

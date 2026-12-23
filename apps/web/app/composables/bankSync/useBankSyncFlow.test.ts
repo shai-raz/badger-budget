@@ -1,6 +1,6 @@
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 import { effectScope, nextTick, ref, type EffectScope } from "vue";
-import { provideBankSyncFlow } from "./useBankSyncFlow";
+import { isSyncResultToastData, provideBankSyncFlow } from "./useBankSyncFlow";
 import { SyncUnlockError } from "../../utils/syncPasskeyWebAuthn";
 import type { IScraperJob, ISyncJob } from "@badger/types";
 
@@ -264,7 +264,7 @@ describe("sync result toasts", () => {
                 severity: "warn",
                 summary: "Sync partly complete",
                 detail: "Synced 3 transactions. The bank's site didn't respond.",
-                data: { jobId: "single-job", seeWhy: true },
+                data: { jobId: "single-job", link: "See why" },
             }),
         );
         expect(JSON.stringify(mocks.addToast.mock.calls)).not.toContain("RAW BANK TEXT");
@@ -279,13 +279,13 @@ describe("sync result toasts", () => {
                 severity: "error",
                 summary: "Sync failed",
                 detail: "Wrong username or password.",
-                data: { jobId: "single-job", seeWhy: true },
+                data: { jobId: "single-job", link: "See why" },
             }),
         );
         expect(flow.activeJobId.value).toBeNull();
     });
 
-    it("ends an interrupted run cleanly, with no See why link", async () => {
+    it("ends an interrupted run cleanly, with no link", async () => {
         await finishRun(syncJob({ status: "interrupted" }));
         expect(mocks.addToast).toHaveBeenCalledWith(
             expect.objectContaining({
@@ -293,7 +293,7 @@ describe("sync result toasts", () => {
                 severity: "warn",
                 summary: "Sync interrupted",
                 detail: "The server restarted during the sync.",
-                data: { jobId: "single-job", seeWhy: false },
+                data: { jobId: "single-job", link: null },
             }),
         );
         expect(flow.activeJobId.value).toBeNull();
@@ -319,12 +319,38 @@ describe("sync result toasts", () => {
         expect(mocks.invalidate).not.toHaveBeenCalledWith({ queryKey: ["bank-sync", "history"] });
     });
 
-    it("keeps the success toast outside the sync-result group", async () => {
-        await finishRun(syncJob({ status: "success", transactionsSynced: 1 }));
+    it.each([
+        { synced: 0, detail: "No new transactions", link: null },
+        { synced: 1, detail: "1 new transaction.", link: "See it" },
+        { synced: 5, detail: "5 new transactions.", link: "See them" },
+    ])("puts the success toast in the sync-result group for $synced synced", async ({ synced, detail, link }) => {
+        await finishRun(syncJob({ status: "success", transactionsSynced: synced }));
         expect(mocks.addToast).toHaveBeenCalledWith(
-            expect.objectContaining({ severity: "success", summary: "Sync complete" }),
+            expect.objectContaining({
+                group: "sync-result",
+                severity: "success",
+                summary: "Sync complete",
+                detail,
+                life: 5000,
+                data: { jobId: "single-job", link },
+            }),
         );
-        expect(mocks.addToast.mock.calls[0]?.[0]).not.toHaveProperty("group");
+    });
+});
+
+describe("isSyncResultToastData", () => {
+    it("accepts a job id with a link label or a null link", () => {
+        expect(isSyncResultToastData({ jobId: "run-1", link: "See why" })).toBe(true);
+        expect(isSyncResultToastData({ jobId: "run-1", link: null })).toBe(true);
+    });
+
+    it("rejects data without a string job id or a link that is neither a string nor null", () => {
+        expect(isSyncResultToastData(null)).toBe(false);
+        expect(isSyncResultToastData("run-1")).toBe(false);
+        expect(isSyncResultToastData({ link: "See why" })).toBe(false);
+        expect(isSyncResultToastData({ jobId: 7, link: null })).toBe(false);
+        expect(isSyncResultToastData({ jobId: "run-1" })).toBe(false);
+        expect(isSyncResultToastData({ jobId: "run-1", link: 3 })).toBe(false);
     });
 });
 

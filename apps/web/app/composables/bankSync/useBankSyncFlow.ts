@@ -36,11 +36,11 @@ import { useAutoSync } from "./useAutoSync";
 
 export const SYNC_RESULT_TOAST_GROUP = "sync-result";
 
-/** What a sync-result toast carries: the run it describes, and whether it links to that run's failure details. */
+/** What a sync-result toast carries: the run it describes, and the label of its link to that run's dialog. */
 export interface SyncResultToastData {
     jobId: string;
-    /** False for interrupted runs, which have no failure to explain. */
-    seeWhy: boolean;
+    /** Label of the inline link that opens the run's details dialog; null for no link (interrupted runs, nothing new). */
+    link: string | null;
 }
 
 export function isSyncResultToastData(data: unknown): data is SyncResultToastData {
@@ -49,8 +49,8 @@ export function isSyncResultToastData(data: unknown): data is SyncResultToastDat
         data !== null &&
         "jobId" in data &&
         typeof data.jobId === "string" &&
-        "seeWhy" in data &&
-        typeof data.seeWhy === "boolean"
+        "link" in data &&
+        (data.link === null || typeof data.link === "string")
     );
 }
 
@@ -140,12 +140,12 @@ function createBankSyncFlow() {
         syncingConnections.value.get(connectionId) ??
         (refetchingConnectionIds.value.has(connectionId) ? "running" : null);
 
-    // One group for every sync result, so the "See why" link can close the toast and open that run's dialog.
-    const addSyncResultToast = (job: ISyncJob, message: ToastMessageOptions, seeWhy: boolean) => {
+    // One group for every sync result, so a result's link can close the toast and open that run's dialog.
+    const addSyncResultToast = (job: ISyncJob, message: ToastMessageOptions, link: string | null) => {
         const syncResult: ToastMessageOptions & { data: SyncResultToastData } = {
             ...message,
             group: SYNC_RESULT_TOAST_GROUP,
-            data: { jobId: job.id, seeWhy },
+            data: { jobId: job.id, link },
         };
         toast.add(syncResult);
     };
@@ -173,12 +173,14 @@ function createBankSyncFlow() {
         }
 
         if (job.status === "success") {
-            toast.add({
-                severity: "success",
-                summary: "Sync complete",
-                detail: `Successfully synced ${job.transactionsSynced ?? 0} transaction${job.transactionsSynced !== 1 ? "s" : ""}`,
-                life: 5000,
-            });
+            const synced = job.transactionsSynced ?? 0;
+            const { detail, link } =
+                synced === 0
+                    ? { detail: "No new transactions", link: null }
+                    : synced === 1
+                      ? { detail: "1 new transaction.", link: "See it" }
+                      : { detail: `${synced} new transactions.`, link: "See them" };
+            addSyncResultToast(job, { severity: "success", summary: "Sync complete", detail, life: 5000 }, link);
             queryClient.invalidateQueries({ queryKey: ["transactions"] });
             refreshConnections(connectionIdsOf(job));
             queryClient.invalidateQueries({ queryKey: accountKeys.all });
@@ -198,7 +200,7 @@ function createBankSyncFlow() {
                     detail: `Synced ${synced} transaction${synced !== 1 ? "s" : ""}. ${problemSentence(job)}`,
                     life: 8000,
                 },
-                true,
+                "See why",
             );
             queryClient.invalidateQueries({ queryKey: ["transactions"] });
             refreshConnections(connectionIdsOf(job));
@@ -212,7 +214,7 @@ function createBankSyncFlow() {
             addSyncResultToast(
                 job,
                 { severity: "error", summary: "Sync failed", detail: problemSentence(job), life: 7000 },
-                true,
+                "See why",
             );
             refreshConnections(connectionIdsOf(job));
             activeJobId.value = null;
@@ -223,7 +225,7 @@ function createBankSyncFlow() {
             addSyncResultToast(
                 job,
                 { severity: "warn", summary: "Sync interrupted", detail: problemSentence(job), life: 8000 },
-                false,
+                null,
             );
             refreshConnections(connectionIdsOf(job));
             activeJobId.value = null;
