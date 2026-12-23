@@ -10,7 +10,13 @@ import {
     HISTORY_MORE_PAGE,
     initialExpanded,
     isFailingConnection,
+    jobHasImportedList,
+    jobIsExpandable,
+    jobNewCount,
+    jobPredatesImportLinks,
+    newCountLabel,
     nextHistoryPageParam,
+    runPredatesImportLinks,
     runProblemSummary,
     runResult,
     runScope,
@@ -348,5 +354,54 @@ describe("finishedConnectionIds", () => {
 
     it("is empty for no job", () => {
         expect(finishedConnectionIds(null).size).toBe(0);
+    });
+});
+
+describe("job import helpers", () => {
+    it("counts linked transactions, falling back to the synced count for an interrupted job with none linked", () => {
+        expect(jobNewCount(scraperJob({ linkedTransactionCount: 4, transactionsSynced: 6 }))).toBe(4);
+        expect(jobNewCount(scraperJob({ linkedTransactionCount: 0, transactionsSynced: 3 }))).toBe(3);
+        expect(jobNewCount(scraperJob({ status: "running", linkedTransactionCount: 0, transactionsSynced: 0 }))).toBe(
+            0,
+        );
+    });
+
+    it("lists imported transactions only for a finished job with linked rows", () => {
+        expect(jobHasImportedList(scraperJob({ linkedTransactionCount: 2 }))).toBe(true);
+        expect(jobHasImportedList(scraperJob({ status: "failed", linkedTransactionCount: 2 }))).toBe(true);
+        expect(jobHasImportedList(scraperJob({ linkedTransactionCount: 0 }))).toBe(false);
+        expect(jobHasImportedList(scraperJob({ status: "running", linkedTransactionCount: 2 }))).toBe(false);
+        expect(jobHasImportedList(scraperJob({ status: "pending", linkedTransactionCount: 2 }))).toBe(false);
+    });
+
+    it("expands failed jobs and jobs with an imported list", () => {
+        expect(jobIsExpandable(scraperJob({ status: "failed" }))).toBe(true);
+        expect(jobIsExpandable(scraperJob({ linkedTransactionCount: 1 }))).toBe(true);
+        expect(jobIsExpandable(scraperJob({ transactionsSynced: 5 }))).toBe(false);
+    });
+
+    it("flags a finished job that synced transactions but has no import links", () => {
+        expect(jobPredatesImportLinks(scraperJob({ transactionsSynced: 5, linkedTransactionCount: 0 }))).toBe(true);
+        expect(
+            jobPredatesImportLinks(scraperJob({ status: "failed", transactionsSynced: 2, linkedTransactionCount: 0 })),
+        ).toBe(true);
+        expect(jobPredatesImportLinks(scraperJob({ transactionsSynced: 5, linkedTransactionCount: 5 }))).toBe(false);
+        expect(jobPredatesImportLinks(scraperJob({ transactionsSynced: 0, linkedTransactionCount: 0 }))).toBe(false);
+        expect(
+            jobPredatesImportLinks(scraperJob({ status: "running", transactionsSynced: 5, linkedTransactionCount: 0 })),
+        ).toBe(false);
+    });
+
+    it("flags a run when any of its jobs predates import links", () => {
+        const older = scraperJob({ id: "a", transactionsSynced: 5 });
+        const current = scraperJob({ id: "b", transactionsSynced: 1, linkedTransactionCount: 1 });
+        expect(runPredatesImportLinks(run("success", [current, older]))).toBe(true);
+        expect(runPredatesImportLinks(run("success", [current]))).toBe(false);
+    });
+
+    it("labels the new count", () => {
+        expect(newCountLabel(0)).toBe("No new");
+        expect(newCountLabel(1)).toBe("1 new");
+        expect(newCountLabel(12)).toBe("12 new");
     });
 });

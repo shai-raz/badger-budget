@@ -1,6 +1,7 @@
 // Pure helpers for bank sync runs: the failure strip on a connection, and the run rows and details dialog.
 import type {
     IScraperConnectionResponse,
+    IScraperJob,
     ISyncJob,
     ISyncJobPage,
     ScraperJobStatus,
@@ -146,4 +147,38 @@ export const HISTORY_MORE_PAGE = 50;
 export function nextHistoryPageParam(page: ISyncJobPage): { cursor: string; limit: number } | undefined {
     if (page.nextCursor === null) return undefined;
     return { cursor: page.nextCursor, limit: HISTORY_MORE_PAGE };
+}
+
+/** Transactions a connection's job added, for its "N new" count. Falls back to the synced count for jobs that never linked rows. */
+export function jobNewCount(job: IScraperJob): number {
+    return job.linkedTransactionCount > 0 ? job.linkedTransactionCount : job.transactionsSynced;
+}
+
+/** Whether the dialog can list the transactions a job imported: it has linked rows and has finished (or been interrupted). */
+export function jobHasImportedList(job: IScraperJob): boolean {
+    return job.linkedTransactionCount > 0 && job.status !== "pending" && job.status !== "running";
+}
+
+/** Whether a job row expands: failed rows show their error, rows with imported transactions show the list. */
+export function jobIsExpandable(job: IScraperJob): boolean {
+    return job.status === "failed" || jobHasImportedList(job);
+}
+
+/** A finished job that synced transactions before import links were recorded, so it has no list to show. */
+export function jobPredatesImportLinks(job: IScraperJob): boolean {
+    return (
+        (job.status === "success" || job.status === "failed") &&
+        job.transactionsSynced > 0 &&
+        job.linkedTransactionCount === 0
+    );
+}
+
+/** Whether any connection in the run predates import links, which earns the run an "older sync" note. */
+export function runPredatesImportLinks(run: ISyncJob): boolean {
+    return run.scraperJobs.some(jobPredatesImportLinks);
+}
+
+/** "No new" for a zero count, otherwise "N new". */
+export function newCountLabel(count: number): string {
+    return count === 0 ? "No new" : `${count} new`;
 }

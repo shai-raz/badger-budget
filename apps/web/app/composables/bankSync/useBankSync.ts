@@ -2,6 +2,7 @@ import { useQuery, useInfiniteQuery, useMutation, useQueryClient } from "@tansta
 import { useApiClient } from "../useApiClient";
 import { HISTORY_FIRST_PAGE, nextHistoryPageParam } from "../../utils/syncRuns";
 import { isClientError } from "../../utils/apiError";
+import { transactionKeys } from "../transactions/useTransactions";
 import type {
     IScraperConnectionResponse,
     ISyncJob,
@@ -45,6 +46,25 @@ export function useSyncJobQuery(jobId: Ref<string | null>) {
             const status = query.state.data?.status;
             return status === "pending" || status === "running" ? 3000 : false;
         },
+    });
+}
+
+/** The transactions one connection's job imported, fetched when its row is expanded. */
+export function useSyncImportedTransactionsQuery(
+    jobId: Ref<string | null>,
+    scraperJobId: Ref<string>,
+    enabled: Ref<boolean>,
+) {
+    const apiClient = useApiClient();
+
+    return useQuery({
+        queryKey: computed(
+            () => [...transactionKeys.all, "sync-import", jobId.value ?? "", scraperJobId.value] as const,
+        ),
+        queryFn: () => apiClient.getSyncImportedTransactions(jobId.value!, scraperJobId.value),
+        enabled: computed(() => enabled.value && !!jobId.value),
+        // A list shown again after editing or deleting one of its transactions must be current.
+        staleTime: 0,
     });
 }
 
