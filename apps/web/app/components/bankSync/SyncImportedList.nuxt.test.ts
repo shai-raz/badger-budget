@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mountSuspended } from "@nuxt/test-utils/runtime";
 import { useNuxtApp } from "#app";
 import { flushPromises, type VueWrapper } from "@vue/test-utils";
+import { nextTick } from "vue";
 import type { ISyncImportedTransaction } from "@badger/types";
 import SyncImportedList from "./SyncImportedList.vue";
 import { formatCurrency } from "../../utils/currency";
@@ -61,6 +62,28 @@ const lineAt = (wrapper: VueWrapper, index: number) => {
     return line;
 };
 
+// happy-dom has no layout, so scrollHeight and clientHeight read 0. Stub them on HTMLElement.prototype for one test.
+let restoreLayout: (() => void) | undefined;
+function stubLayout(scrollHeight: number, clientHeight: number) {
+    const stubs: Record<"scrollHeight" | "clientHeight", number> = { scrollHeight, clientHeight };
+    const proto = HTMLElement.prototype as unknown as Record<string, unknown>;
+    const saved = (Object.keys(stubs) as (keyof typeof stubs)[]).map((name) => ({
+        name,
+        descriptor: Object.getOwnPropertyDescriptor(proto, name),
+    }));
+    for (const name of Object.keys(stubs) as (keyof typeof stubs)[]) {
+        const value = stubs[name];
+        Object.defineProperty(proto, name, { configurable: true, get: () => value });
+    }
+    restoreLayout = () => {
+        for (const { name, descriptor } of saved) {
+            if (descriptor) Object.defineProperty(proto, name, descriptor);
+            else Reflect.deleteProperty(proto, name);
+        }
+        restoreLayout = undefined;
+    };
+}
+
 beforeEach(() => {
     vi.clearAllMocks();
     // The query client is shared across mounts in this file, so each test starts from an empty cache.
@@ -69,6 +92,7 @@ beforeEach(() => {
 
 afterEach(() => {
     mounted.splice(0).forEach((wrapper) => wrapper.unmount());
+    restoreLayout?.();
 });
 
 describe("SyncImportedList", () => {
@@ -166,5 +190,58 @@ describe("SyncImportedList", () => {
         const scroller = wrapper.find("ul").element.parentElement!;
         expect(scroller.classList.contains("overflow-y-auto")).toBe(true);
         expect(scroller.classList.contains("max-h-[288px]")).toBe(true);
+    });
+
+    it("shows the bottom fade while the list overflows and hides it once scrolled to the end", async () => {
+        stubLayout(400, 288);
+        api.getSyncImportedTransactions.mockResolvedValue(transactions);
+
+        const wrapper = await mountList();
+        await flushPromises();
+        await nextTick();
+
+        expect(wrapper.find('[aria-hidden="true"]').exists()).toBe(true);
+
+        // Scrolled to the bottom: scrollTop + clientHeight === scrollHeight.
+        const scroller = wrapper.find("ul").element.parentElement!;
+        Object.defineProperty(scroller, "scrollTop", { configurable: true, value: 112 });
+        scroller.dispatchEvent(new Event("scroll"));
+        await nextTick();
+
+        expect(wrapper.find('[aria-hidden="true"]').exists()).toBe(false);
+    });
+
+    it("shows no bottom fade when the list fits without scrolling", async () => {
+        stubLayout(288, 288);
+        api.getSyncImportedTransactions.mockResolvedValue(transactions);
+
+        const wrapper = await mountList();
+        await flushPromises();
+        await nextTick();
+
+        expect(wrapper.find("ul").exists()).toBe(true);
+        expect(wrapper.find('[aria-hidden="true"]').exists()).toBe(false);
+    });
+
+    it("keeps the loaded list when a background refetch fails", async () => {
+        const queryClient = useNuxtApp().$queryClient;
+        const defaults = queryClient.getDefaultOptions();
+        queryClient.setDefaultOptions({ ...defaults, queries: { ...defaults.queries, retry: false } });
+        api.getSyncImportedTransactions.mockResolvedValueOnce(transactions);
+
+        try {
+            const wrapper = await mountList();
+            await flushPromises();
+            expect(lineAt(wrapper, 0).text()).toContain("Coffee shop");
+
+            api.getSyncImportedTransactions.mockRejectedValueOnce(new Error("boom"));
+            await queryClient.refetchQueries();
+            await flushPromises();
+
+            expect(wrapper.text()).not.toContain("Couldn't load these transactions.");
+            expect(lineAt(wrapper, 0).text()).toContain("Coffee shop");
+        } finally {
+            queryClient.setDefaultOptions(defaults);
+        }
     });
 });
