@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mountSuspended } from "@nuxt/test-utils/runtime";
-import { useNuxtApp } from "#app";
+import { useNuxtApp, useRouter } from "#app";
 import { flushPromises, type VueWrapper } from "@vue/test-utils";
 import { nextTick, type Ref } from "vue";
 import type { IScraperConnectionResponse, IScraperJob, ISyncJob } from "@badger/types";
@@ -117,12 +117,16 @@ async function openDialog(options: { expandConnectionId?: string } = {}) {
     return wrapper;
 }
 
-beforeEach(() => {
+// The dialog's open state is in the route query, so tests assert on the router rather than on component state.
+const routeQuery = () => useRouter().currentRoute.value.query;
+
+beforeEach(async () => {
     vi.clearAllMocks();
     flow.busy!.value = false;
     // The query client is shared across mounts in this file, so each test starts from an empty cache and a closed dialog.
     useNuxtApp().$queryClient.clear();
-    useSyncRunDialog().state.value = { visible: false, jobId: null, expandConnectionId: null };
+    useSyncRunDialog().state.value = { jobId: null, expandConnectionId: null };
+    await useRouter().replace({ query: {} });
     api.getSyncJob.mockResolvedValue(run);
     api.getScraperConnections.mockResolvedValue(connections);
 });
@@ -209,7 +213,7 @@ describe("SyncRunDialog actions", () => {
         actionButton("Retry")?.click();
         await nextTick();
 
-        expect(useSyncRunDialog().state.value.visible).toBe(false);
+        await vi.waitFor(() => expect(routeQuery().sync).toBeUndefined());
         expect(flow.requestSync).not.toHaveBeenCalled();
         finishHide(wrapper);
         expect(flow.requestSync).toHaveBeenCalledWith({ connectionId: "conn-c" });
@@ -304,5 +308,85 @@ describe("SyncRunDialog actions", () => {
 
         finishHide(wrapper);
         expect(useSyncRunDialog().state.value.jobId).toBeNull();
+    });
+});
+
+describe("SyncRunDialog URL state", () => {
+    it("shows the run a ?sync= query names, and nothing without one", async () => {
+        const wrapper = await mountSuspended(SyncRunDialog);
+        mounted.push(wrapper);
+        expect(failedRowButton("Hapoalim")).toBeNull();
+
+        await useRouter().replace({ query: { sync: "run-1" } });
+
+        await vi.waitFor(() => expect(failedRowButton("Hapoalim")).not.toBeNull());
+        expect(api.getSyncJob).toHaveBeenCalledWith("run-1");
+    });
+
+    it("renders the failed row named by ?open= expanded", async () => {
+        const wrapper = await mountSuspended(SyncRunDialog);
+        mounted.push(wrapper);
+
+        await useRouter().replace({ query: { sync: "run-1", open: "job-b" } });
+
+        await vi.waitFor(() => expect(failedRowButton("Hapoalim")?.getAttribute("aria-expanded")).toBe("true"));
+        expect(failedRowButton("Leumi")?.getAttribute("aria-expanded")).toBe("false");
+    });
+
+    it("Close removes sync and open but keeps unrelated query keys", async () => {
+        const wrapper = await mountSuspended(SyncRunDialog);
+        mounted.push(wrapper);
+        await useRouter().replace({ query: { from: "2026-07", sync: "run-1", open: "job-b" } });
+        await vi.waitFor(() => expect(actionButton("Close")).not.toBeNull());
+
+        actionButton("Close")?.click();
+
+        await vi.waitFor(() => expect(routeQuery()).toEqual({ from: "2026-07" }));
+    });
+
+    it("open(jobId, { expandConnectionId }) writes the failed job's id to ?open= once the run loads", async () => {
+        await openDialog({ expandConnectionId: "conn-b" });
+
+        await vi.waitFor(() => expect(routeQuery().open).toBe("job-b"));
+        expect(routeQuery().sync).toBe("run-1");
+    });
+
+    it("toggling a failed row adds and removes its id in ?open=", async () => {
+        await openDialog();
+
+        failedRowButton("Leumi")?.click();
+        await vi.waitFor(() => expect(routeQuery().open).toBe("job-c"));
+
+        failedRowButton("Leumi")?.click();
+        await vi.waitFor(() => expect(routeQuery().open).toBeUndefined());
+    });
+
+    it("writes open, toggle and close with replace, so Back cannot reopen the dialog", async () => {
+        const push = vi.spyOn(useRouter(), "push");
+        const replace = vi.spyOn(useRouter(), "replace");
+        try {
+            await openDialog();
+            failedRowButton("Leumi")?.click();
+            await vi.waitFor(() => expect(routeQuery().open).toBe("job-c"));
+            actionButton("Close")?.click();
+            await vi.waitFor(() => expect(routeQuery().sync).toBeUndefined());
+
+            expect(push).not.toHaveBeenCalled();
+            expect(replace).toHaveBeenCalled();
+        } finally {
+            push.mockRestore();
+            replace.mockRestore();
+        }
+    });
+
+    it("shows the load error at once for a 404, without retrying", async () => {
+        api.getSyncJob.mockRejectedValue(Object.assign(new Error("Not Found"), { response: { status: 404 } }));
+        const wrapper = await mountSuspended(SyncRunDialog);
+        mounted.push(wrapper);
+
+        useSyncRunDialog().open("run-1");
+
+        await vi.waitFor(() => expect(document.body.textContent).toContain("Couldn't load this sync."));
+        expect(api.getSyncJob).toHaveBeenCalledTimes(1);
     });
 });

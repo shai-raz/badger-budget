@@ -17,3 +17,9 @@ export function getApiErrorMessage(error: unknown, fallback: string): string {
 export function getErrorMessage(error: unknown, fallback: string): string {
     return error instanceof Error && error.message ? error.message : fallback;
 }
+
+/** True for an Axios-style error with a 4xx response: the request itself is wrong, so retrying cannot succeed. */
+export function isClientError(error: unknown): boolean {
+    const status = (error as { response?: { status?: unknown } } | null)?.response?.status;
+    return typeof status === "number" && status >= 400 && status < 500;
+}

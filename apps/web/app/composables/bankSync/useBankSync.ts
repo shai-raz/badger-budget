@@ -1,6 +1,7 @@
 import { useQuery, useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/vue-query";
 import { useApiClient } from "../useApiClient";
 import { HISTORY_FIRST_PAGE, nextHistoryPageParam } from "../../utils/syncRuns";
+import { isClientError } from "../../utils/apiError";
 import type {
     IScraperConnectionResponse,
     ISyncJob,
@@ -38,6 +39,8 @@ export function useSyncJobQuery(jobId: Ref<string | null>) {
         queryKey: computed(() => bankSyncKeys.job(jobId.value ?? "")),
         queryFn: (): Promise<ISyncJob> => apiClient.getSyncJob(jobId.value!),
         enabled: computed(() => !!jobId.value),
+        // A 4xx (a malformed or foreign `?sync=`) will not succeed on retry, so it fails at once.
+        retry: (failureCount, error) => !isClientError(error) && failureCount < 2,
         refetchInterval: (query) => {
             const status = query.state.data?.status;
             return status === "pending" || status === "running" ? 3000 : false;

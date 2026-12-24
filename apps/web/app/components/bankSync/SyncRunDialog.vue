@@ -12,7 +12,7 @@ import type { SyncErrorAction } from "~/utils/syncErrors";
 import { formatDuration, initialExpanded, runResult, runScope, runSyncedCount } from "~/utils/syncRuns";
 
 // Mounted once in layouts/app.vue. Shows one run's per-connection results; failed rows expand to explain the error.
-const { state, close } = useSyncRunDialog();
+const { state, visible, visibleJobId, openIds, close, setOpenIds } = useSyncRunDialog();
 const toast = useToast();
 const { busy, requestSync } = useBankSyncFlow();
 const { openEdit } = useConnectionEditor();
@@ -43,19 +43,28 @@ const summary = computed(() => {
     return { tag: runResult(current.status), text: parts.join(MIDDOT) };
 });
 
-// Ids of the failed rows that are open. Recomputed when the dialog opens, the job or expanded connection changes, or
-// the job's data first arrives (a dialog opened before its run loads still expands the right row).
-const expanded = ref(new Set<string>());
+// A refresh or back with `?sync=` reopens the dialog on that job. Technical details are not in the URL, so they close.
 const technicalOpen = ref(new Set<string>());
 watch(
-    [() => state.value.visible, () => state.value.jobId, () => state.value.expandConnectionId, () => run.value?.id],
-    () => {
-        expanded.value = run.value ? initialExpanded(run.value, state.value.expandConnectionId) : new Set();
+    visibleJobId,
+    (id) => {
+        if (id) state.value.jobId = id;
         technicalOpen.value = new Set();
     },
+    { immediate: true },
 );
 
-// Templates unwrap refs, so these take the id and write the ref here rather than passing the ref in.
+// Expanded failed rows are in the URL (`open`). A connection to expand from an entry point is written there once its
+// run has loaded, since only then are its scraper job ids known.
+watch([() => run.value?.id, () => state.value.expandConnectionId], () => {
+    const expandConnectionId = state.value.expandConnectionId;
+    if (!run.value || run.value.id !== visibleJobId.value || !expandConnectionId) return;
+
+    const toExpand = initialExpanded(run.value, expandConnectionId);
+    if (toExpand.size > 0) setOpenIds([...openIds.value, ...toExpand]);
+    state.value.expandConnectionId = null;
+});
+
 const withToggled = (set: ReadonlySet<string>, id: string): Set<string> => {
     const next = new Set(set);
     if (next.has(id)) next.delete(id);
@@ -63,7 +72,7 @@ const withToggled = (set: ReadonlySet<string>, id: string): Set<string> => {
     return next;
 };
 const toggleExpanded = (id: string) => {
-    expanded.value = withToggled(expanded.value, id);
+    setOpenIds(withToggled(openIds.value, id));
 };
 const toggleTechnical = (id: string) => {
     technicalOpen.value = withToggled(technicalOpen.value, id);
@@ -98,7 +107,7 @@ const closeThen = (next: () => void) => {
 };
 const onAfterHide = () => {
     // Stop polling the run once hidden. Only if still closed: open() can run during the hide animation.
-    if (!state.value.visible) state.value = { ...state.value, jobId: null };
+    if (!visible.value) state.value = { jobId: null, expandConnectionId: null };
     const next = afterHide.value;
     afterHide.value = null;
     next?.();
@@ -133,7 +142,7 @@ const onVisibleChange = (value: boolean) => {
 
 <template>
     <Dialog
-        :visible="state.visible"
+        :visible="visible"
         modal
         :draggable="false"
         :header="title"
@@ -165,7 +174,7 @@ const onVisibleChange = (value: boolean) => {
                         <button
                             type="button"
                             class="flex w-full items-center gap-3 py-3 text-left"
-                            :aria-expanded="expanded.has(job.id) ? 'true' : 'false'"
+                            :aria-expanded="openIds.has(job.id) ? 'true' : 'false'"
                             :aria-controls="`sync-run-job-${job.id}`"
                             @click="toggleExpanded(job.id)"
                         >
@@ -181,13 +190,13 @@ const onVisibleChange = (value: boolean) => {
                             </span>
                             <i
                                 class="pi pi-chevron-down shrink-0 text-muted-color transition-transform"
-                                :class="{ 'rotate-180': expanded.has(job.id) }"
+                                :class="{ 'rotate-180': openIds.has(job.id) }"
                                 aria-hidden="true"
                             />
                         </button>
 
                         <div
-                            v-if="expanded.has(job.id)"
+                            v-if="openIds.has(job.id)"
                             :id="`sync-run-job-${job.id}`"
                             class="flex flex-col gap-3 pb-3 pl-7"
                         >

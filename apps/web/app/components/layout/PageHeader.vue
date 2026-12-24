@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { MenuItem } from "primevue/menuitem";
-import { canGoBackTo, resolveHeaderLeading } from "../../utils/pageHeader";
+import { canGoBackTo, historyEntryHasSyncDialog, resolveHeaderLeading } from "../../utils/pageHeader";
 import { hamburgerLabel } from "../../utils/updateNotice";
 import { upgradeBadgeVisible } from "../../utils/upgradeTracking";
 
@@ -17,19 +17,23 @@ import { upgradeBadgeVisible } from "../../utils/upgradeTracking";
  * - `controls` is a compact control kept on the title row at every breakpoint (the Reports period picker), unlike
  *   `toolbar`, which drops to its own row below md.
  * - Back returns through history when the user came from `backTo`, which keeps the parent's query (the
- *   range) and scroll. Otherwise it pushes `backTo`, the deep-link case.
+ *   range) and scroll. Otherwise it pushes `backTo`, the deep-link case. `backToSyncDialog` also returns
+ *   through history when the previous entry has the sync details dialog open.
  */
 
 interface Props {
     title: string;
     /** Route for the back button. Set it only on child pages. */
     backTo?: string;
+    /** Back also returns through history when the previous entry has the sync details dialog open. */
+    backToSyncDialog?: boolean;
     overflowItems?: MenuItem[];
     overflowLabel?: string;
 }
 
 const props = withDefaults(defineProps<Props>(), {
     backTo: undefined,
+    backToSyncDialog: false,
     overflowItems: undefined,
     overflowLabel: "More actions",
 });
@@ -45,7 +49,8 @@ const leading = computed(() => resolveHeaderLeading({ hasParent: !!props.backTo,
 
 const goBack = () => {
     if (!props.backTo) return;
-    if (canGoBackTo(window.history.state?.back, props.backTo)) router.back();
+    const back = window.history.state?.back;
+    if (canGoBackTo(back, props.backTo) || (props.backToSyncDialog && historyEntryHasSyncDialog(back))) router.back();
     else router.push(props.backTo);
 };
 
