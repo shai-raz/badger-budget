@@ -9,7 +9,18 @@ import { useConnectionEditor } from "~/composables/bankSync/useConnectionEditor"
 import { providerName } from "~/utils/bankConnections";
 import { syncErrorCopy } from "~/utils/syncErrors";
 import type { SyncErrorAction } from "~/utils/syncErrors";
-import { formatDuration, initialExpanded, runResult, runScope, runSyncedCount } from "~/utils/syncRuns";
+import {
+    formatDuration,
+    initialExpanded,
+    jobHasImportedList,
+    jobIsExpandable,
+    jobNewCount,
+    newCountLabel,
+    runPredatesImportLinks,
+    runResult,
+    runScope,
+    runSyncedCount,
+} from "~/utils/syncRuns";
 
 // Mounted once in layouts/app.vue. Shows one run's per-connection results; failed rows expand to explain the error.
 const { state, visible, visibleJobId, openIds, close, setOpenIds } = useSyncRunDialog();
@@ -93,10 +104,11 @@ const actionFor = (job: IScraperJob): SyncErrorAction | null => {
 // requestSync does nothing while a sync runs, so Retry is disabled then, as it is on the failure strip.
 const actionDisabledFor = (job: IScraperJob): boolean => actionFor(job) === "retry" && busy.value;
 
-const rowMeta = (job: IScraperJob): string => {
+// The row's right-hand label for a job that isn't failed: its state while it is still going, else its new count.
+const rowRight = (job: IScraperJob): string => {
     if (job.status === "pending") return "Waiting";
     if (job.status === "running") return "Syncing\u2026";
-    return plural(job.transactionsSynced, "transaction");
+    return newCountLabel(jobNewCount(job));
 };
 
 // Actions close the dialog first and run once it has hidden, so two dialogs never stack.
@@ -147,6 +159,7 @@ const onVisibleChange = (value: boolean) => {
         :draggable="false"
         :header="title"
         :style="{ width: '35rem' }"
+        :pt="{ header: 'max-md:px-4', content: 'max-md:px-4', footer: 'max-md:px-4' }"
         @update:visible="onVisibleChange"
         @after-hide="onAfterHide"
     >
@@ -165,40 +178,81 @@ const onVisibleChange = (value: boolean) => {
                 <span>{{ summary.text }}</span>
             </div>
 
-            <ul class="flex flex-col divide-y divide-surface-200 dark:divide-surface-700">
+            <ul class="flex flex-col divide-y max-md:-mx-4 divide-surface-200 dark:divide-surface-700">
                 <li
                     v-for="job in run.scraperJobs"
                     :key="job.id"
                 >
-                    <template v-if="job.status === 'failed'">
-                        <button
-                            type="button"
-                            class="flex w-full items-center gap-3 py-3 text-left"
-                            :aria-expanded="openIds.has(job.id) ? 'true' : 'false'"
-                            :aria-controls="`sync-run-job-${job.id}`"
-                            @click="toggleExpanded(job.id)"
-                        >
-                            <i
-                                class="pi pi-exclamation-circle shrink-0 text-[var(--p-sync-error-color)]"
-                                aria-hidden="true"
-                            />
-                            <span class="min-w-0 flex-1">
-                                <span class="block truncate text-sm font-semibold">{{ job.displayName }}</span>
-                                <span class="block truncate text-xs text-muted-color">{{
-                                    syncErrorCopy(job.errorCode).short
-                                }}</span>
-                            </span>
-                            <i
-                                class="pi pi-chevron-down shrink-0 text-muted-color transition-transform"
-                                :class="{ 'rotate-180': openIds.has(job.id) }"
-                                aria-hidden="true"
-                            />
-                        </button>
+                    <!-- Explicit button and div, not a `:is` string: Vue resolves 'button' to PrimeVue's registered Button. -->
+                    <button
+                        v-if="jobIsExpandable(job)"
+                        type="button"
+                        :aria-expanded="openIds.has(job.id) ? 'true' : 'false'"
+                        :aria-controls="`sync-run-job-${job.id}`"
+                        class="flex w-full items-center gap-[10px] py-3 text-left max-md:min-h-[60px] max-md:px-4 max-md:py-[10px]"
+                        @click="toggleExpanded(job.id)"
+                    >
+                        <i
+                            class="pi pi-chevron-right w-4 shrink-0 text-muted-color transition-transform"
+                            :class="{ 'rotate-90': openIds.has(job.id) }"
+                            aria-hidden="true"
+                        />
+                        <span class="min-w-0 flex-1">
+                            <span class="block truncate text-sm font-semibold">{{ job.displayName }}</span>
+                            <span class="block truncate text-xs text-muted-color">{{
+                                job.status === "failed"
+                                    ? syncErrorCopy(job.errorCode).short
+                                    : providerName(job.companyId)
+                            }}</span>
+                        </span>
 
+                        <span
+                            v-if="job.status === 'failed'"
+                            class="flex shrink-0 items-center gap-2"
+                        >
+                            <span
+                                v-if="jobNewCount(job) > 0"
+                                class="text-[13px] text-muted-color"
+                                >{{ newCountLabel(jobNewCount(job)) }}</span
+                            >
+                            <i
+                                class="pi pi-exclamation-circle text-[var(--p-sync-error-color)]"
+                                aria-hidden="true"
+                            />
+                        </span>
+                        <span
+                            v-else
+                            class="shrink-0 text-[13px] text-muted-color"
+                            >{{ rowRight(job) }}</span
+                        >
+                    </button>
+                    <div
+                        v-else
+                        class="flex w-full items-center gap-[10px] py-3 text-left max-md:min-h-[60px] max-md:px-4 max-md:py-[10px]"
+                    >
+                        <span
+                            class="w-4 shrink-0"
+                            aria-hidden="true"
+                        />
+                        <span class="min-w-0 flex-1">
+                            <span class="block truncate text-sm font-semibold">{{ job.displayName }}</span>
+                            <span class="block truncate text-xs text-muted-color">{{
+                                providerName(job.companyId)
+                            }}</span>
+                        </span>
+                        <span class="shrink-0 text-[13px] text-muted-color">{{ rowRight(job) }}</span>
+                    </div>
+
+                    <!-- The guide line sits on the non-scrolling outer block, so it stays put while the list scrolls. -->
+                    <div
+                        v-if="openIds.has(job.id) && jobIsExpandable(job)"
+                        :id="`sync-run-job-${job.id}`"
+                        class="ml-[7px] flex flex-col pb-[14px] max-md:ml-[23px] max-md:mr-4"
+                    >
                         <div
-                            v-if="openIds.has(job.id)"
-                            :id="`sync-run-job-${job.id}`"
-                            class="flex flex-col gap-3 pb-3 pl-7"
+                            v-if="job.status === 'failed'"
+                            class="flex flex-col gap-3 border-l-2 border-[color:var(--p-sync-error-border)] pl-[17px]"
+                            :class="{ 'pb-[14px]': jobHasImportedList(job) }"
                         >
                             <p class="text-sm">{{ syncErrorCopy(job.errorCode).explain }}</p>
 
@@ -239,22 +293,31 @@ const onVisibleChange = (value: boolean) => {
                                 </div>
                             </div>
                         </div>
-                    </template>
 
-                    <div
-                        v-else
-                        class="flex items-center gap-3 py-3"
-                    >
-                        <span class="min-w-0 flex-1">
-                            <span class="block truncate text-sm font-semibold">{{ job.displayName }}</span>
-                            <span class="block truncate text-xs text-muted-color">{{
-                                providerName(job.companyId)
-                            }}</span>
-                        </span>
-                        <span class="shrink-0 text-xs text-muted-color">{{ rowMeta(job) }}</span>
+                        <div
+                            v-if="jobHasImportedList(job)"
+                            class="border-l-2 border-[color:var(--p-form-field-border-color)] pl-[17px]"
+                        >
+                            <BankSyncImportedList
+                                :job-id="run.id"
+                                :scraper-job-id="job.id"
+                                :sync-started-at="run.startedAt"
+                                :expected-count="jobNewCount(job)"
+                            />
+                        </div>
                     </div>
                 </li>
             </ul>
+
+            <p
+                v-if="runPredatesImportLinks(run)"
+                class="flex items-center gap-2 text-sm text-muted-color"
+            >
+                <i
+                    class="pi pi-info-circle"
+                    aria-hidden="true"
+                />The list of transactions isn't available for this sync.
+            </p>
         </div>
         <Message
             v-else-if="isError"
@@ -274,7 +337,7 @@ const onVisibleChange = (value: boolean) => {
             <Button
                 label="Close"
                 severity="secondary"
-                class="ml-auto"
+                class="ml-auto max-md:w-full"
                 @click="close"
             />
         </template>
