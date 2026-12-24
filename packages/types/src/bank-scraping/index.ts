@@ -7,6 +7,7 @@ export type { ISyncPasskey } from "./ISyncPasskey";
 export type { IRegisterSyncPasskey } from "./IRegisterSyncPasskey";
 export type { ISyncJob, ISyncJobPage, SyncJobStatus } from "./ISyncJob";
 export type { IScraperJob, ScraperJobStatus } from "./IScraperJob";
+export type { ISyncImportedTransaction } from "./ISyncImportedTransaction";
 export type { IAutoSyncScheduleFields } from "./IAutoSyncScheduleFields";
 export type { IEnableAutoSync } from "./IEnableAutoSync";
 export type { IUpdateAutoSyncSchedule } from "./IUpdateAutoSyncSchedule";

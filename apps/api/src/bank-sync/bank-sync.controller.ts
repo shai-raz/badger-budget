@@ -154,8 +154,22 @@ export class BankSyncController {
     @Get("sync/jobs/:id")
     @ApiOperation({ summary: "Get a sync job by ID" })
     @ApiResponse({ status: 200, description: "Sync job details" })
+    @ApiResponse({ status: 400, description: "Invalid sync job ID" })
     @ApiResponse({ status: 404, description: "Sync job not found" })
-    async getJob(@CurrentUser() user: any, @Param("id") id: string) {
+    async getJob(@CurrentUser() user: any, @Param("id", ParseUUIDPipe) id: string) {
         return this.bankSyncService.getJob(user.id, id);
+    }
+
+    @Get("sync/jobs/:jobId/scraper-jobs/:scraperJobId/transactions")
+    @ApiOperation({ summary: "List the transactions one scraper job of a sync inserted" })
+    @ApiResponse({ status: 200, description: "Imported transactions, newest first; mirrors excluded" })
+    @ApiResponse({ status: 400, description: "Invalid job or scraper job ID" })
+    @ApiResponse({ status: 404, description: "Scraper job not found in this sync job" })
+    listImportedTransactions(
+        @Param("jobId", ParseUUIDPipe) jobId: string,
+        @Param("scraperJobId", ParseUUIDPipe) scraperJobId: string,
+        @CurrentUser() user: { id: string },
+    ) {
+        return this.bankSyncService.listImportedTransactions(user.id, jobId, scraperJobId);
     }
 }

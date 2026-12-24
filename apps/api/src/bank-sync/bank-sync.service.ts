@@ -30,6 +30,7 @@ import {
 import { syncErrorCodeOf, withSyncErrorCode } from "./sync-error-code.util";
 import { CredentialSource, pinCredentialSource, SyncJobSummary } from "./credential-source";
 import { PinAttemptLimiter } from "./pin-attempt-limiter";
+import type { ISyncImportedTransaction } from "@badger/types";
 
 const CONNECTION_SELECT = {
     id: true,
@@ -78,13 +79,23 @@ function toConnectionResponse<T extends object>(connection: T, latest: LatestJob
     };
 }
 
-/** Narrows each scraper job's stored `errorCode` to a known code (or null). */
-function toSyncJobResponse<T extends { scraperJobs: { errorCode: string | null }[] }>(job: T) {
+/** Narrows each scraper job's stored `errorCode` and adds its linked transaction count (0 when absent). */
+function toSyncJobResponse<T extends { scraperJobs: { id: string; errorCode: string | null }[] }>(
+    job: T,
+    counts: Map<string, number>,
+): Omit<T, "scraperJobs"> & {
+    scraperJobs: (T["scraperJobs"][number] & {
+        errorCode: SyncErrorCode | null;
+        linkedTransactionCount: number;
+    })[];
+} {
+    const { scraperJobs, ...rest } = job;
     return {
-        ...job,
-        scraperJobs: job.scraperJobs.map((scraperJob) => ({
+        ...rest,
+        scraperJobs: scraperJobs.map((scraperJob) => ({
             ...scraperJob,
             errorCode: parseSyncErrorCode(scraperJob.errorCode),
+            linkedTransactionCount: counts.get(scraperJob.id) ?? 0,
         })),
     };
 }
@@ -723,13 +734,32 @@ export class BankSyncService {
         }
     }
 
+    /** Non-mirror transactions per scraper job, deleted ones included. Makes no query when there are no ids. */
+    private async linkedCounts(userId: string, scraperJobIds: string[]): Promise<Map<string, number>> {
+        const counts = new Map<string, number>();
+        if (scraperJobIds.length === 0) return counts;
+        const groups = await this.prisma.transaction.groupBy({
+            by: ["scraperJobId"],
+            where: { userId, scraperJobId: { in: scraperJobIds }, counterpartOfId: null },
+            _count: { _all: true },
+        });
+        for (const group of groups) {
+            if (group.scraperJobId) counts.set(group.scraperJobId, group._count._all);
+        }
+        return counts;
+    }
+
     async getJob(userId: string, jobId: string) {
         const job = await this.prisma.syncJob.findFirst({
             where: { id: jobId, userId },
             include: SYNC_JOB_INCLUDE,
         });
         if (!job) throw new NotFoundException("Job not found");
-        return toSyncJobResponse(job);
+        const counts = await this.linkedCounts(
+            userId,
+            job.scraperJobs.map((scraperJob) => scraperJob.id),
+        );
+        return toSyncJobResponse(job, counts);
     }
 
     async getActiveJob(userId: string) {
@@ -738,7 +768,12 @@ export class BankSyncService {
             orderBy: { createdAt: "desc" },
             include: SYNC_JOB_INCLUDE,
         });
-        return job ? toSyncJobResponse(job) : null;
+        if (!job) return null;
+        const counts = await this.linkedCounts(
+            userId,
+            job.scraperJobs.map((scraperJob) => scraperJob.id),
+        );
+        return toSyncJobResponse(job, counts);
     }
 
     /** Run history across all of the user's connections, newest first, cursor-paged by job id. */
@@ -754,9 +789,51 @@ export class BankSyncService {
             ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
             include: SYNC_JOB_INCLUDE,
         });
+        const page = rows.slice(0, limit);
+        const counts = await this.linkedCounts(
+            userId,
+            page.flatMap((job) => job.scraperJobs.map((scraperJob) => scraperJob.id)),
+        );
         return {
-            items: rows.slice(0, limit).map(toSyncJobResponse),
+            items: page.map((job) => toSyncJobResponse(job, counts)),
             nextCursor: rows.length > limit ? rows[limit - 1].id : null,
         };
+    }
+
+    /** Transactions one scraper job inserted, mirrors excluded, deleted ones included (flagged). */
+    async listImportedTransactions(
+        userId: string,
+        jobId: string,
+        scraperJobId: string,
+    ): Promise<ISyncImportedTransaction[]> {
+        const job = await this.prisma.scraperJob.findFirst({
+            where: { id: scraperJobId, syncJobId: jobId, syncJob: { userId } },
+            select: { id: true },
+        });
+        if (!job) throw new NotFoundException("Job not found");
+        const rows = await this.prisma.transaction.findMany({
+            where: { scraperJobId, userId, counterpartOfId: null },
+            orderBy: [{ transactionDate: "desc" }, { createdAt: "desc" }, { id: "desc" }],
+            select: {
+                id: true,
+                description: true,
+                transactionDate: true,
+                amount: true,
+                type: true,
+                transferDirection: true,
+                deletedAt: true,
+                currency: { select: { code: true } },
+            },
+        });
+        return rows.map((row) => ({
+            id: row.id,
+            description: row.description,
+            transactionDate: row.transactionDate,
+            amount: Number(row.amount),
+            currencyCode: row.currency.code,
+            type: row.type as ISyncImportedTransaction["type"],
+            transferDirection: row.transferDirection as ISyncImportedTransaction["transferDirection"],
+            deleted: row.deletedAt !== null,
+        }));
     }
 }

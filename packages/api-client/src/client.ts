@@ -32,6 +32,7 @@ import type {
     IUpdateScraperConnection,
     ISyncJob,
     ISyncJobPage,
+    ISyncImportedTransaction,
     IAutoSyncState,
     IAutoSyncStatus,
     IEnableAutoSync,
@@ -945,6 +946,13 @@ export class ApiClient {
 
     async getSyncJob(jobId: string) {
         const response = await this.client.get<ISyncJob>(`/bank-sync/sync/jobs/${jobId}`);
+        return response.data;
+    }
+
+    async getSyncImportedTransactions(jobId: string, scraperJobId: string): Promise<ISyncImportedTransaction[]> {
+        const response = await this.client.get<ISyncImportedTransaction[]>(
+            `/bank-sync/sync/jobs/${jobId}/scraper-jobs/${scraperJobId}/transactions`,
+        );
         return response.data;
     }
 

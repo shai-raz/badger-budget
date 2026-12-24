@@ -34,6 +34,7 @@ describe("BankSyncService passkeys", () => {
         syncPasskey: { findMany: jest.fn(), count: jest.fn(), create: jest.fn(), deleteMany: jest.fn() },
         autoSyncCredential: { deleteMany: jest.fn() },
         autoSyncGrant: { deleteMany: jest.fn() },
+        transaction: { groupBy: jest.fn().mockResolvedValue([]), findMany: jest.fn() },
         $transaction: jest.fn(),
     };
 
@@ -496,6 +497,178 @@ describe("BankSyncService passkeys", () => {
             const page = await service.listJobs(userId, { limit: 5 });
 
             expect(page.items[0].scraperJobs[0].errorCode).toBe("UNKNOWN");
+        });
+    });
+
+    describe("linkedTransactionCount", () => {
+        const syncJob = (id: string, scraperJobIds: string[]) => ({
+            id,
+            userId,
+            status: "success",
+            scraperJobs: scraperJobIds.map((sid) => ({ id: sid, status: "success", errorCode: null })),
+        });
+
+        beforeEach(() => {
+            mockPrisma.transaction.groupBy.mockResolvedValue([]);
+        });
+
+        it("getJob counts per scraper job and defaults a missing one to 0", async () => {
+            mockPrisma.syncJob.findFirst.mockResolvedValue(syncJob("job-1", ["s1", "s2"]));
+            mockPrisma.transaction.groupBy.mockResolvedValue([{ scraperJobId: "s1", _count: { _all: 4 } }]);
+
+            const job = await service.getJob(userId, "job-1");
+
+            expect(job.scraperJobs.map((s) => s.linkedTransactionCount)).toEqual([4, 0]);
+        });
+
+        it("groupBy scopes to the user, non-mirror rows and the job's scraper ids", async () => {
+            mockPrisma.syncJob.findFirst.mockResolvedValue(syncJob("job-1", ["s1", "s2"]));
+
+            await service.getJob(userId, "job-1");
+
+            expect(mockPrisma.transaction.groupBy).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    by: ["scraperJobId"],
+                    where: { userId, scraperJobId: { in: ["s1", "s2"] }, counterpartOfId: null },
+                    _count: { _all: true },
+                }),
+            );
+        });
+
+        it("getJob skips groupBy when the job has no scraper jobs", async () => {
+            mockPrisma.syncJob.findFirst.mockResolvedValue(syncJob("job-1", []));
+
+            const job = await service.getJob(userId, "job-1");
+
+            expect(job.scraperJobs).toEqual([]);
+            expect(mockPrisma.transaction.groupBy).not.toHaveBeenCalled();
+        });
+
+        it("getActiveJob includes counts", async () => {
+            mockPrisma.syncJob.findFirst.mockResolvedValue(syncJob("job-1", ["s1"]));
+            mockPrisma.transaction.groupBy.mockResolvedValue([{ scraperJobId: "s1", _count: { _all: 2 } }]);
+
+            const job = await service.getActiveJob(userId);
+
+            expect(job?.scraperJobs[0].linkedTransactionCount).toBe(2);
+        });
+
+        it("getActiveJob returns null without querying counts when no job is active", async () => {
+            mockPrisma.syncJob.findFirst.mockResolvedValue(null);
+
+            expect(await service.getActiveJob(userId)).toBeNull();
+            expect(mockPrisma.transaction.groupBy).not.toHaveBeenCalled();
+        });
+
+        it("listJobs makes one groupBy for the returned page and counts only kept rows", async () => {
+            mockPrisma.syncJob.findMany.mockResolvedValue([
+                syncJob("job-1", ["s1"]),
+                syncJob("job-2", ["s2"]),
+                syncJob("job-3", ["s3"]),
+            ]);
+            mockPrisma.transaction.groupBy.mockResolvedValue([
+                { scraperJobId: "s1", _count: { _all: 1 } },
+                { scraperJobId: "s2", _count: { _all: 3 } },
+            ]);
+
+            const page = await service.listJobs(userId, { limit: 2 });
+
+            expect(mockPrisma.transaction.groupBy).toHaveBeenCalledTimes(1);
+            expect(mockPrisma.transaction.groupBy).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    where: expect.objectContaining({ scraperJobId: { in: ["s1", "s2"] } }),
+                }),
+            );
+            expect(page.items.map((j) => j.scraperJobs[0].linkedTransactionCount)).toEqual([1, 3]);
+        });
+    });
+
+    describe("listImportedTransactions", () => {
+        const row = (overrides: Record<string, unknown> = {}) => ({
+            id: "t1",
+            description: "Coffee",
+            transactionDate: new Date("2026-12-20T00:00:00.000Z"),
+            amount: new Prisma.Decimal("-12.50"),
+            type: "expense",
+            transferDirection: null,
+            deletedAt: null,
+            currency: { code: "ILS" },
+            ...overrides,
+        });
+
+        beforeEach(() => {
+            mockPrisma.scraperJob.findFirst.mockResolvedValue({ id: "s1" });
+            mockPrisma.transaction.findMany.mockResolvedValue([]);
+        });
+
+        it("404s when the scraper job is not in this sync job for this user", async () => {
+            mockPrisma.scraperJob.findFirst.mockResolvedValue(null);
+
+            await expect(service.listImportedTransactions(userId, "job-1", "s1")).rejects.toThrow(
+                new NotFoundException("Job not found"),
+            );
+            expect(mockPrisma.scraperJob.findFirst).toHaveBeenCalledWith({
+                where: { id: "s1", syncJobId: "job-1", syncJob: { userId } },
+                select: { id: true },
+            });
+            expect(mockPrisma.transaction.findMany).not.toHaveBeenCalled();
+        });
+
+        it("queries non-mirror rows of the user and this scraper job, without filtering deleted ones", async () => {
+            await service.listImportedTransactions(userId, "job-1", "s1");
+
+            const args = mockPrisma.transaction.findMany.mock.calls[0][0];
+            expect(args.where).toEqual({ scraperJobId: "s1", userId, counterpartOfId: null });
+            expect(args.where).not.toHaveProperty("deletedAt");
+        });
+
+        it("orders by transaction date, then created time, then id, newest first", async () => {
+            await service.listImportedTransactions(userId, "job-1", "s1");
+
+            expect(mockPrisma.transaction.findMany).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    orderBy: [{ transactionDate: "desc" }, { createdAt: "desc" }, { id: "desc" }],
+                }),
+            );
+        });
+
+        it("maps rows to the response shape: numeric amount, currency code, deleted flag", async () => {
+            mockPrisma.transaction.findMany.mockResolvedValue([
+                row(),
+                row({
+                    id: "t2",
+                    amount: new Prisma.Decimal("300.00"),
+                    type: "transfer",
+                    transferDirection: "in",
+                    deletedAt: new Date(),
+                }),
+            ]);
+
+            const result = await service.listImportedTransactions(userId, "job-1", "s1");
+
+            expect(result).toEqual([
+                {
+                    id: "t1",
+                    description: "Coffee",
+                    transactionDate: new Date("2026-12-20T00:00:00.000Z"),
+                    amount: -12.5,
+                    currencyCode: "ILS",
+                    type: "expense",
+                    transferDirection: null,
+                    deleted: false,
+                },
+                {
+                    id: "t2",
+                    description: "Coffee",
+                    transactionDate: new Date("2026-12-20T00:00:00.000Z"),
+                    amount: 300,
+                    currencyCode: "ILS",
+                    type: "transfer",
+                    transferDirection: "in",
+                    deleted: true,
+                },
+            ]);
+            expect(result[0]).not.toHaveProperty("deletedAt");
         });
     });
 

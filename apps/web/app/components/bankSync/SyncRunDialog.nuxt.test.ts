@@ -55,6 +55,7 @@ const scraperJob = (overrides: Partial<IScraperJob>): IScraperJob => ({
     status: "success",
     transactionsSynced: 12,
     accountsSynced: 1,
+    linkedTransactionCount: 0,
     error: null,
     errorCode: null,
     startedAt: new Date("2026-03-01T10:00:00Z"),

@@ -72,6 +72,7 @@ const scraperJob = (overrides: Partial<IScraperJob>): IScraperJob => ({
     status: "failed",
     transactionsSynced: 0,
     accountsSynced: 0,
+    linkedTransactionCount: 0,
     error: "RAW BANK TEXT",
     errorCode: "INVALID_PASSWORD",
     startedAt: new Date("2026-03-01T10:00:00Z"),
