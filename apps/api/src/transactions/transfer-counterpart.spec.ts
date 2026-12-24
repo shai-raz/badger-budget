@@ -124,6 +124,18 @@ describe("transfer-counterpart", () => {
             });
         });
 
+        it("never copies the source's scraperJobId onto the mirror, on create or update", async () => {
+            const linked = { ...source, scraperJobId: "job-1" };
+
+            await run(linked, null, { counterpartAccountId: "wallet" });
+            await run({ ...linked, transactionDate: new Date("2026-02-01") }, existing, {});
+
+            const created = tx.transaction.create.mock.calls[0][0].data;
+            const updated = tx.transaction.update.mock.calls[0][0].data;
+            expect(Object.keys(created)).not.toContain("scraperJobId");
+            expect(Object.keys(updated)).not.toContain("scraperJobId");
+        });
+
         it("flips the mirror direction when the source direction flips", async () => {
             await run({ ...source, transferDirection: "in" }, existing, {});
             expect(tx.transaction.update.mock.calls[0][0].data.transferDirection).toBe("out");

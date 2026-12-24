@@ -575,6 +575,99 @@ describe("TransactionImportService", () => {
         });
     });
 
+    describe("scraper job link", () => {
+        const two = [
+            makeCandidate({ externalId: "ext-1", description: "A" }),
+            makeCandidate({ externalId: "ext-2", description: "B" }),
+        ];
+
+        beforeEach(() => {
+            mockCardPayoffPatternsService.checkDescription.mockResolvedValue(false);
+        });
+
+        it("stamps every inserted row with the scraper job id", async () => {
+            await service.importTransactions("user-1", two, "ILS", "job-1");
+
+            const rows = mockPrismaService.transaction.createMany.mock.calls[0][0].data;
+            expect(rows).toHaveLength(2);
+            expect(rows.every((row: { scraperJobId: string | null }) => row.scraperJobId === "job-1")).toBe(true);
+        });
+
+        it("stamps the row-by-row fallback too", async () => {
+            mockPrismaService.transaction.createMany.mockRejectedValue(new Error("batch rejected"));
+
+            await service.importTransactions("user-1", two, "ILS", "job-1");
+
+            expect(mockPrismaService.transaction.create).toHaveBeenCalledTimes(2);
+            for (const [{ data }] of mockPrismaService.transaction.create.mock.calls) {
+                expect(data.scraperJobId).toBe("job-1");
+            }
+        });
+
+        it("leaves scraperJobId null when no job id is passed", async () => {
+            await service.importTransactions("user-1", two, "ILS");
+
+            expect(await importedRow()).toMatchObject({ scraperJobId: null });
+        });
+
+        it("does not write the job id to a dedup match", async () => {
+            mockPrismaService.transaction.findMany.mockResolvedValue([
+                {
+                    id: "t1",
+                    accountId: "account-1",
+                    externalId: "ext-1",
+                    transactionDate: new Date("2026-06-15"),
+                    postedDate: null,
+                    amount: 100,
+                    description: "Some description",
+                    deletedAt: null,
+                },
+            ]);
+
+            const result = await service.importTransactions("user-1", [makeCandidate({})], "ILS", "job-2");
+
+            expect(result.transactionsSynced).toBe(0);
+            expect(mockPrismaService.transaction.createMany).not.toHaveBeenCalled();
+            expect(mockPrismaService.transaction.updateMany).not.toHaveBeenCalled();
+        });
+
+        it("heals a date without writing the job id", async () => {
+            const Dm1 = new Date("2026-09-30T00:00:00.000Z");
+            const D = new Date("2026-10-01T00:00:00.000Z");
+            mockPrismaService.transaction.findMany.mockResolvedValue([
+                {
+                    id: "t1",
+                    accountId: "account-1",
+                    externalId: "ext-1",
+                    transactionDate: Dm1,
+                    postedDate: Dm1,
+                    amount: 100,
+                    description: "Some description",
+                    deletedAt: null,
+                },
+            ]);
+
+            await service.importTransactions(
+                "user-1",
+                [
+                    makeCandidate({
+                        transactionDate: D,
+                        postedDate: D,
+                        legacyTransactionDate: Dm1,
+                        legacyPostedDate: Dm1,
+                    }),
+                ],
+                "ILS",
+                "job-2",
+            );
+
+            expect(mockPrismaService.transaction.updateMany).toHaveBeenCalled();
+            for (const [{ data }] of mockPrismaService.transaction.updateMany.mock.calls) {
+                expect(Object.keys(data)).not.toContain("scraperJobId");
+            }
+        });
+    });
+
     describe("category creation default icon", () => {
         const createdCategoryIcon = () => mockPrismaService.category.create.mock.calls[0][0].data.icon;
 
