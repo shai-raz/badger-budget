@@ -9,7 +9,7 @@ import {
     closingStalledToastDismisses,
     stalledToastIsStale,
     upgradePollInterval,
-    type UpgradePhase,
+    type DisplayPhase,
 } from "~/utils/upgradeTracking";
 
 type UpgradeToastKind = "ready" | "stalled";
@@ -49,12 +49,13 @@ let readyToastShown = false;
 
 const toast = useToast();
 const authStore = useAuthStore();
-const { phase, pending, reloadNow, clear, claimDoneToast } = useUpgrade();
+const { phase, serverPhase, pending, targetVersion, reloadNow, clear, claimDoneToast } = useUpgrade();
 const reloading = ref(false);
 
-// Polls only while an upgrade is in flight; the query is shared with useUpdateNotice, so no extra request is made.
+// Polls only while the server is still rolling the upgrade out; the query is shared with useUpdateNotice, so no extra
+// request is made.
 useSystemInfo(() => authStore.isAuthenticated, {
-    refetchInterval: computed(() => upgradePollInterval(phase.value)),
+    refetchInterval: computed(() => upgradePollInterval(serverPhase.value)),
 });
 
 const onReload = async () => {
@@ -73,8 +74,7 @@ const onClose = (event: { message: ToastMessageOptions }) => {
     if (closingStalledToastDismisses(data, pending.value)) clear();
 };
 
-const announce = (next: UpgradePhase | null, prev: UpgradePhase | null | undefined) => {
-    const target = pending.value?.targetVersion ?? null;
+const announce = (next: DisplayPhase | null, prev: DisplayPhase | null | undefined) => {
     // A re-trigger in another tab moves a stalled upgrade back to upgrading; this tab's stalled toast is stale.
     if (stalledToastIsStale(prev, next)) toast.removeGroup(UPGRADE_TOAST_GROUP);
     if (next === "ready") {
@@ -84,7 +84,7 @@ const announce = (next: UpgradePhase | null, prev: UpgradePhase | null | undefin
         toast.add({
             group: UPGRADE_TOAST_GROUP,
             severity: "success",
-            summary: target ? `v${target} is ready` : "The new version is ready",
+            summary: targetVersion.value ? `v${targetVersion.value} is ready` : "The new version is ready",
             detail: "Reload to start using it.",
             data: { kind: "ready" },
         } as ToastMessageOptions & { data: UpgradeToastData });
@@ -100,24 +100,33 @@ const announce = (next: UpgradePhase | null, prev: UpgradePhase | null | undefin
                 : "The new version has not started. Check your host's deployment logs.",
             data: { kind: "stalled", startedAt: pending.value?.startedAt },
         } as ToastMessageOptions & { data: UpgradeToastData });
-    } else if (next === "done") {
-        const finished = claimDoneToast();
-        if (!finished) return;
-        toast.removeGroup(UPGRADE_TOAST_GROUP);
-        toast.add({
-            group: UPGRADE_TOAST_GROUP,
-            severity: "success",
-            summary: finished.version ? `Upgraded to v${finished.version}` : "Upgrade complete",
-            life: 5000,
-        });
     }
 };
 
+// Follows the server, not the display phase: a newer version waiting on a finished upgrade must not hide its completion.
+const announceDone = () => {
+    const finished = claimDoneToast();
+    if (!finished) return;
+    toast.removeGroup(UPGRADE_TOAST_GROUP);
+    toast.add({
+        group: UPGRADE_TOAST_GROUP,
+        severity: "success",
+        summary: finished.version ? `Upgraded to v${finished.version}` : "Upgrade complete",
+        life: 5000,
+    });
+};
+
 watch(phase, announce);
+watch(serverPhase, (next) => {
+    if (next === "done") announceDone();
+});
 // Runs once the <Toast> in this template has mounted and subscribed to the toast bus. An immediate watcher would run
 // during setup, where toast.add goes nowhere, and claimDoneToast would already have cleared the entry, so a fresh load
-// that is ready or done would lose its announcement.
-onMounted(() => announce(phase.value, null));
+// that is ready or done would lose its announcement. Done goes first, so a ready toast replaces it.
+onMounted(() => {
+    if (serverPhase.value === "done") announceDone();
+    announce(phase.value, null);
+});
 </script>
 
 <template>

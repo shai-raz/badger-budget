@@ -1,6 +1,6 @@
 import type { ISystemInfo } from "@badger/types";
 import { formatTimeAgo } from "./relativeTime";
-import type { UpgradePhase } from "./upgradeTracking";
+import type { DisplayPhase } from "./upgradeTracking";
 
 /** First 7 characters of the build's git SHA; null when the build has no commit. */
 export function shortCommit(commit: string | null): string | null {
@@ -22,6 +22,7 @@ export type AboutStatusKind =
     | "update-upgradeable"
     | "update"
     | "upgrading"
+    | "downloading"
     | "checks-off"
     | "dev-build"
     | "not-checked";
@@ -35,7 +36,7 @@ export interface AboutStatus {
 /** The About page's status band: what the server knows about updates, and what an in-flight upgrade is doing. */
 export function aboutStatus(
     info: ISystemInfo,
-    phase: UpgradePhase | null,
+    phase: DisplayPhase | null,
     targetVersion: string | null,
     now: Date = new Date(),
 ): AboutStatus {
@@ -45,6 +46,14 @@ export function aboutStatus(
             kind: "upgrading",
             headline: target ? `Upgrading to ${target}…` : "Upgrading…",
             detail: "The app restarts and may be unavailable for a minute.",
+        };
+    }
+    if (phase === "downloading") {
+        const target = targetVersion ?? info.latest;
+        return {
+            kind: "downloading",
+            headline: target ? `Downloading ${target}…` : "Downloading the new version…",
+            detail: "This page keeps working while the new version downloads.",
         };
     }
     if (!info.updateCheckEnabled) {

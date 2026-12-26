@@ -13,8 +13,8 @@ const m = await vi.hoisted(async () => {
         info: ref<ISystemInfo | null>(null),
         visible: ref(false),
         dismiss: vi.fn(),
-        phase: ref<"upgrading" | null>(null),
-        pending: ref<{ targetVersion: string | null } | null>(null),
+        phase: ref<"upgrading" | "downloading" | null>(null),
+        targetVersion: ref<string | null>(null),
         actionState: ref<"hidden" | "enabled" | "disabled">("enabled"),
         triggerPending: ref(false),
         startUpgrade: vi.fn(() => Promise.resolve("started")),
@@ -25,7 +25,7 @@ const m = await vi.hoisted(async () => {
 mockNuxtImport("useUpdateNotice", () => () => ({ info: m.info, visible: m.visible, dismiss: m.dismiss }));
 mockNuxtImport("useUpgrade", () => () => ({
     phase: m.phase,
-    pending: m.pending,
+    targetVersion: m.targetVersion,
     actionState: m.actionState,
     triggerPending: m.triggerPending,
     startUpgrade: m.startUpgrade,
@@ -68,7 +68,7 @@ beforeEach(() => {
     vi.clearAllMocks();
     m.info.value = ready;
     m.phase.value = null;
-    m.pending.value = null;
+    m.targetVersion.value = null;
     m.actionState.value = "enabled";
     m.triggerPending.value = false;
     useUpdateDialog().closeDialog();
@@ -80,6 +80,20 @@ afterEach(() => {
 });
 
 describe("UpdateDialog", () => {
+    it("keeps the update body and adds a download status line, without a Reload or confirm step", async () => {
+        m.phase.value = "downloading";
+        m.targetVersion.value = "0.20.0";
+        await mountDialog();
+
+        useUpdateDialog().openConfirm();
+        await flushPromises();
+
+        expect(bodyText()).toContain(NORMAL_COPY);
+        expect(bodyText()).toContain("Downloading v0.20.0.");
+        expect(bodyText()).not.toContain(CONFIRM_COPY);
+        expect(buttonWithText("Reload")).toBeUndefined();
+    });
+
     it("opens on the confirm step when opened with openConfirm", async () => {
         await mountDialog();
 

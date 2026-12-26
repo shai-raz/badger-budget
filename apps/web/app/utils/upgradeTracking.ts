@@ -1,5 +1,6 @@
 import type { ISystemInfo } from "@badger/types";
 import { NAV_ACTIONS } from "./navigation";
+import type { SwUpdate } from "./swUpdate";
 
 /** localStorage key for the upgrade this browser triggered. Per-browser convenience only; the server stays the source of truth. */
 export const PENDING_UPGRADE_KEY = "pendingUpgrade";
@@ -16,11 +17,16 @@ export interface PendingUpgrade {
     /** Nuxt build id of the page that triggered the upgrade. */
     fromBuildId: string;
     startedAt: number;
-    /** Set by the first tab that sees the target version live, so a page reloaded from ready reads its phase without waiting for /system/info. */
+    /** Set by the first tab that sees the target version live, so a page reloaded while live reads its phase without waiting for /system/info. */
     liveAt?: number;
+    /** Build id a plain reload was made from while the upgrade was live: a reload on that build cannot finish the upgrade. */
+    plainReloadFrom?: string;
 }
 
-export type UpgradePhase = "upgrading" | "ready" | "stalled" | "done";
+/** The server's view of an upgrade in this browser. `live`: the target runs, but this page still runs the old build. */
+export type UpgradePhase = "upgrading" | "live" | "stalled" | "done";
+/** What the UI shows: the server phase, with `live` split into `downloading` (the new worker is not ready) or `ready`. */
+export type DisplayPhase = "upgrading" | "downloading" | "ready" | "stalled" | "done";
 export type UpgradeActionState = "hidden" | "enabled" | "disabled";
 
 /** Base X.Y.Z of a version string; a build between releases reports `X.Y.Z-N-g<sha>`. */
@@ -48,16 +54,18 @@ export function parsePendingUpgrade(raw: unknown, userId: string | null): Pendin
     }
     if (!isRecord(value)) return null;
 
-    const { userId: storedUserId, targetVersion, fromVersion, fromBuildId, startedAt, liveAt } = value;
+    const { userId: storedUserId, targetVersion, fromVersion, fromBuildId, startedAt, liveAt, plainReloadFrom } = value;
     if (storedUserId !== userId) return null;
     if (targetVersion !== null && typeof targetVersion !== "string") return null;
     if (fromVersion !== null && typeof fromVersion !== "string") return null;
     if (typeof fromBuildId !== "string") return null;
     if (typeof startedAt !== "number" || !Number.isFinite(startedAt)) return null;
     if (liveAt !== undefined && (typeof liveAt !== "number" || !Number.isFinite(liveAt))) return null;
+    if (plainReloadFrom !== undefined && typeof plainReloadFrom !== "string") return null;
 
     const parsed: PendingUpgrade = { userId, targetVersion, fromVersion, fromBuildId, startedAt };
     if (liveAt !== undefined) parsed.liveAt = liveAt;
+    if (plainReloadFrom !== undefined) parsed.plainReloadFrom = plainReloadFrom;
     return parsed;
 }
 
@@ -79,13 +87,13 @@ export function versionReached(p: PendingUpgrade, running: string | null): boole
 
 /**
  * Where the upgrade stands for this browser. Once the target has been seen live (stamped as `liveAt` by any tab, or
- * live in `info`), no `info` is needed: a page on the build that started the upgrade is ready, any other build is
+ * live in `info`), no `info` is needed: a page on the build that started the upgrade is live, any other build is
  * done. `info` null before it loads is never stalled, so a slow or failed /system/info cannot flip a finished
  * upgrade to stalled.
  */
 export function upgradePhase(p: PendingUpgrade, info: ISystemInfo | null, buildId: string, now: number): UpgradePhase {
     if (p.liveAt !== undefined || versionReached(p, info?.version ?? null)) {
-        return buildId !== p.fromBuildId ? "done" : "ready";
+        return buildId !== p.fromBuildId ? "done" : "live";
     }
     if (info === null) return "upgrading";
     return now - p.startedAt >= UPGRADE_STALL_MS ? "stalled" : "upgrading";
@@ -97,7 +105,7 @@ export interface UpgradeTabView {
     phase: UpgradePhase | null;
     /** The entry the phase reads: the shared one, or this tab's copy once another tab cleared the shared entry. */
     entry: PendingUpgrade | null;
-    /** This tab's copy to keep: taken while the upgrade is ready on the build it started from, never while stalled. */
+    /** This tab's copy to keep: taken while the upgrade is live on the build it started from, never while stalled. */
     held: PendingUpgrade | null;
     /** The shared entry stamped with `liveAt`, once this tab sees the target live; null when there is nothing to write. */
     stamp: PendingUpgrade | null;
@@ -123,7 +131,7 @@ export function tabView(
     return {
         phase,
         entry,
-        held: live && phase === "ready" ? live : held,
+        held: live && phase === "live" ? live : held,
         stamp: reached && live ? live : null,
         done: live && phase === "done" ? { version: info?.version ?? live.targetVersion } : null,
     };
@@ -142,14 +150,17 @@ export function closingStalledToastDismisses(
 
 /** The stalled toast is stale once the phase leaves stalled, e.g. another tab re-triggered or this one reloaded. */
 export function stalledToastIsStale(
-    prev: UpgradePhase | null | undefined,
-    next: UpgradePhase | null | undefined,
+    prev: UpgradePhase | DisplayPhase | null | undefined,
+    next: UpgradePhase | DisplayPhase | null | undefined,
 ): boolean {
     return prev === "stalled" && next !== "stalled";
 }
 
 /** The Upgrade action exists only when the host has a webhook and an update is out; it is disabled while the upgrade runs. */
-export function upgradeActionState(info: ISystemInfo | null, phase: UpgradePhase | null): UpgradeActionState {
+export function upgradeActionState(
+    info: ISystemInfo | null,
+    phase: UpgradePhase | DisplayPhase | null,
+): UpgradeActionState {
     if (info?.upgradeAvailable !== true || info.updateAvailable !== true) return "hidden";
     return phase === "upgrading" ? "disabled" : "enabled";
 }
@@ -168,7 +179,7 @@ export type UpdateTriggerAction = "open-dialog" | "start-upgrade" | "track" | "i
 export function updateTriggerAction(
     trigger: UpdateTrigger,
     info: ISystemInfo | null,
-    phase: UpgradePhase | null,
+    phase: UpgradePhase | DisplayPhase | null,
 ): UpdateTriggerAction {
     if (trigger === "open") return "open-dialog";
     switch (upgradeActionState(info, phase)) {
@@ -181,14 +192,51 @@ export function updateTriggerAction(
     }
 }
 
+/** Polls /system/info on the server phase, only while the upgrade is rolling out. */
 export function upgradePollInterval(phase: UpgradePhase | null): number | false {
     return phase === "upgrading" || phase === "stalled" ? UPGRADE_POLL_MS : false;
 }
 
-export function upgradeNavLabel(phase: Exclude<UpgradePhase, "done">, targetVersion: string | null): string {
+/** Whether a plain reload from `buildId` was already made while the upgrade was live, so another one cannot finish it. */
+export function plainReloadBlocked(entry: PendingUpgrade | null, buildId: string): boolean {
+    return entry?.plainReloadFrom === buildId;
+}
+
+/** The server phase and the page's own service-worker state, as the UI needs them, plus the context around the upgrade. */
+export interface DisplayContext {
+    /** When the server became live, from the upgrade's shared record. */
+    liveAt: number | null;
+    /** A plain reload from a live upgrade landed on the same build, so it cannot finish the upgrade. */
+    plainReloadBlocked: boolean;
+}
+
+/**
+ * The phase the UI shows. A waiting worker is ready and a downloading one is downloading, whatever the server says.
+ * Once the server is live, the page's worker decides: a check that is still running, has failed, or began before the
+ * server went live is downloading; a current worker with no plain reload to try is ready. Without a live upgrade the
+ * server phase stands.
+ */
+export function displayPhase(server: UpgradePhase | null, sw: SwUpdate, ctx: DisplayContext): DisplayPhase | null {
+    if (sw.state === "waiting") return "ready";
+    if (sw.state === "downloading") return "downloading";
+    if (server === "live") {
+        if (sw.state === "checking" || sw.state === "failed") return "downloading";
+        if (sw.state === "current") {
+            if ((sw.checkStartedAt ?? 0) < (ctx.liveAt ?? 0)) return "downloading";
+            if (ctx.plainReloadBlocked) return "downloading";
+        }
+        return "ready";
+    }
+    return server;
+}
+
+/** Label for an upgrade in flight or ready. `downloading` names the target while its new worker downloads. */
+export function upgradeNavLabel(phase: Exclude<DisplayPhase, "done">, targetVersion: string | null): string {
     switch (phase) {
         case "upgrading":
             return targetVersion ? `Upgrading to v${targetVersion}…` : "Upgrading…";
+        case "downloading":
+            return targetVersion ? `Downloading v${targetVersion}…` : "Downloading the new version…";
         case "ready":
             return targetVersion ? `Reload to v${targetVersion}` : "Reload to the new version";
         case "stalled":
@@ -198,19 +246,22 @@ export function upgradeNavLabel(phase: Exclude<UpgradePhase, "done">, targetVers
 
 export type UpdateDialogMode = "normal" | "confirm" | "upgrading";
 
-/** What the update dialog body shows. The confirm step is reachable only while the Upgrade action is enabled. */
+/**
+ * What the update dialog body shows. The confirm step is reachable only while the Upgrade action is enabled and no
+ * download is in progress; a download keeps the normal body, with its status line.
+ */
 export function updateDialogMode(
     info: ISystemInfo | null,
-    phase: UpgradePhase | null,
+    phase: DisplayPhase | null,
     confirming: boolean,
 ): UpdateDialogMode {
     if (phase === "upgrading") return "upgrading";
-    if (confirming && upgradeActionState(info, phase) === "enabled") return "confirm";
+    if (phase !== "downloading" && confirming && upgradeActionState(info, phase) === "enabled") return "confirm";
     return "normal";
 }
 
 /** The update badge and nav item show for a pending release, or for any upgrade that has not finished. */
-export function upgradeBadgeVisible(visible: boolean, phase: UpgradePhase | null): boolean {
+export function upgradeBadgeVisible(visible: boolean, phase: DisplayPhase | null): boolean {
     return visible || (phase !== null && phase !== "done");
 }
 
@@ -227,7 +278,7 @@ export interface UpdateNavItem {
 /** The sidebar and drawer update item: its visibility, label, icon and what a click does, for every upgrade phase. */
 export function updateNavItem(
     visible: boolean,
-    phase: UpgradePhase | null,
+    phase: DisplayPhase | null,
     targetVersion: string | null,
 ): UpdateNavItem {
     const show = upgradeBadgeVisible(visible, phase);
@@ -240,7 +291,12 @@ export function updateNavItem(
             action: "dialog",
         };
     }
-    const icon = { upgrading: "pi pi-spin pi-spinner", ready: "pi pi-refresh", stalled: "pi pi-exclamation-triangle" };
+    const icon = {
+        upgrading: "pi pi-spin pi-spinner",
+        downloading: "pi pi-spin pi-spinner",
+        ready: "pi pi-refresh",
+        stalled: "pi pi-exclamation-triangle",
+    };
     return {
         show,
         label: upgradeNavLabel(phase, targetVersion),

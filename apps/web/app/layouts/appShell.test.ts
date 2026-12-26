@@ -238,10 +238,10 @@ describe("app shell viewport contract", () => {
         expect(pageHeader).toContain('aria-hidden="true"');
     });
 
-    // The spinner replaces the dot only while upgrading; the dot keeps its box so the header does not shift.
-    it("shows a spinner in the dot's box while upgrading, and an amber dot when stalled", () => {
+    // The spinner replaces the dot while upgrading or downloading; the dot keeps its box so the header does not shift.
+    it("shows a spinner in the dot's box while upgrading or downloading, and an amber dot when stalled", () => {
         expect(pageHeader).toContain("pi-spin pi-spinner");
-        expect(pageHeader).toContain("v-if=\"phase === 'upgrading'\"");
+        expect(pageHeader).toContain("v-if=\"phase === 'upgrading' || phase === 'downloading'\"");
         expect(pageHeader).toContain("bg-amber-500");
         expect(pageHeader).toContain("flex h-2.5 w-2.5 items-center justify-center");
     });

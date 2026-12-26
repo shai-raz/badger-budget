@@ -20,13 +20,15 @@ const serveBuild = (name: BuildName): void => {
     cpSync(join(BUILDS_DIR, name), CURRENT_BUILD_DIR, { recursive: true });
 };
 
-/** The Nuxt build id the loaded page was rendered from. */
+/** The Nuxt build id the loaded page was rendered from; null while a navigation is in flight, so the poll retries. */
 const pageBuildId = (page: Page): Promise<string | null> =>
-    page.evaluate(
-        () =>
-            (window as unknown as { __NUXT__?: { config?: { app?: { buildId?: string } } } }).__NUXT__?.config?.app
-                ?.buildId ?? null,
-    );
+    page
+        .evaluate(
+            () =>
+                (window as unknown as { __NUXT__?: { config?: { app?: { buildId?: string } } } }).__NUXT__?.config?.app
+                    ?.buildId ?? null,
+        )
+        .catch(() => null);
 
 /** A GET /system/info body that reports `version` as the running version. */
 const systemInfo = (version: string) => ({

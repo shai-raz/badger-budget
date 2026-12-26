@@ -29,7 +29,6 @@ vi.mock("primevue/usetoast", () => ({ useToast: () => ({ add: mocks.add, removeG
 vi.mock("./useApiClient", () => ({ useApiClient: () => ({ triggerUpgrade: mocks.triggerUpgrade }) }));
 vi.mock("./useUpdateNotice", () => ({ useUpdateNotice: () => ({ info }) }));
 vi.mock("~/stores/auth", () => ({ useAuthStore: () => auth }));
-vi.mock("~/utils/reloadToNewBuild", () => ({ reloadToNewBuild: vi.fn() }));
 
 const stampedReady: PendingUpgrade = {
     userId: "u1",
@@ -123,6 +122,49 @@ describe("useUpgrade", () => {
         const nextUser = await mountUpgrade();
         await nextTick();
         expect(nextUser.phase.value).toBeNull();
+    });
+
+    it("keeps the server phase live while the display shows downloading", async () => {
+        stored.value = JSON.stringify(stampedReady);
+        const { recordSwEvent } = await import("./useSwUpdate");
+        const upgrade = await mountUpgrade();
+        await nextTick();
+        expect(upgrade.serverPhase.value).toBe("live");
+
+        // This page's worker is checking again: the new build is not in hand yet.
+        recordSwEvent("check-start");
+        await nextTick();
+        expect(upgrade.serverPhase.value).toBe("live");
+        expect(upgrade.phase.value).toBe("downloading");
+    });
+});
+
+describe("useUpgrade.reloadNow", () => {
+    it("stamps the shared entry with the build it reloads from, so the same build cannot read as ready", async () => {
+        stored.value = JSON.stringify(stampedReady);
+        const reload = vi.fn();
+        vi.stubGlobal("window", { location: { reload } });
+        const upgrade = await mountUpgrade();
+        await nextTick();
+
+        await upgrade.reloadNow();
+
+        expect(reload).toHaveBeenCalledTimes(1);
+        expect(JSON.parse(stored.value!)).toMatchObject({ ...stampedReady, plainReloadFrom: BUILD_ID });
+    });
+
+    it("does not stamp a copy whose shared entry is already gone", async () => {
+        stored.value = JSON.stringify(stampedReady);
+        const reload = vi.fn();
+        vi.stubGlobal("window", { location: { reload } });
+        const upgrade = await mountUpgrade();
+        await nextTick();
+
+        stored.value = null;
+        await upgrade.reloadNow();
+
+        expect(reload).toHaveBeenCalledTimes(1);
+        expect(stored.value).toBeNull();
     });
 });
 

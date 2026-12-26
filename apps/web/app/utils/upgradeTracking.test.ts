@@ -1,11 +1,14 @@
 import { describe, expect, it } from "vitest";
 import type { ISystemInfo } from "@badger/types";
+import type { SwState, SwUpdate } from "./swUpdate";
 import {
     PENDING_UPGRADE_KEY,
     UPGRADE_POLL_MS,
     closingStalledToastDismisses,
     UPGRADE_STALL_MS,
+    displayPhase,
     parsePendingUpgrade,
+    plainReloadBlocked,
     stalledToastIsStale,
     tabView,
     upgradeActionState,
@@ -18,6 +21,7 @@ import {
     parseUpdateTrigger,
     updateTriggerAction,
     versionReached,
+    type DisplayPhase,
     type PendingUpgrade,
     type UpgradePhase,
 } from "./upgradeTracking";
@@ -73,6 +77,20 @@ describe("parsePendingUpgrade", () => {
     it("returns null for a mistyped liveAt", () => {
         expect(parsePendingUpgrade({ ...pending, liveAt: "later" }, "user-1")).toBeNull();
         expect(parsePendingUpgrade({ ...pending, liveAt: Number.NaN }, "user-1")).toBeNull();
+    });
+
+    it("accepts a plainReloadFrom build id and keeps it", () => {
+        const stamped = { ...pending, liveAt: pending.startedAt + 60_000, plainReloadFrom: "build-a" };
+        expect(parsePendingUpgrade(stamped, "user-1")).toEqual(stamped);
+    });
+
+    it("omits plainReloadFrom for an entry written before it existed", () => {
+        expect(parsePendingUpgrade(pending, "user-1")).not.toHaveProperty("plainReloadFrom");
+    });
+
+    it("returns null for a mistyped plainReloadFrom", () => {
+        expect(parsePendingUpgrade({ ...pending, plainReloadFrom: 3 }, "user-1")).toBeNull();
+        expect(parsePendingUpgrade({ ...pending, plainReloadFrom: null }, "user-1")).toBeNull();
     });
 
     it("accepts null target and from versions", () => {
@@ -156,8 +174,8 @@ describe("upgradePhase", () => {
         expect(upgradePhase(pending, runningAt("0.5.0"), buildA, later)).toBe("upgrading");
     });
 
-    it("is ready when the target is live but this page still runs the old build", () => {
-        expect(upgradePhase(pending, runningAt("0.6.0"), buildA, later)).toBe("ready");
+    it("is live when the target is live but this page still runs the old build", () => {
+        expect(upgradePhase(pending, runningAt("0.6.0"), buildA, later)).toBe("live");
     });
 
     it("is done when the page runs a new build", () => {
@@ -192,12 +210,12 @@ describe("upgradePhase", () => {
             expect(upgradePhase(stamped, null, buildB, after)).toBe("done");
         });
 
-        it("is ready on the old build without a reload, even before the info has loaded", () => {
-            expect(upgradePhase(stamped, null, buildA, after)).toBe("ready");
+        it("is live on the old build without a reload, even before the info has loaded", () => {
+            expect(upgradePhase(stamped, null, buildA, after)).toBe("live");
         });
 
-        it("is ready on the old build past the stall threshold, never stalled", () => {
-            expect(upgradePhase(stamped, null, buildA, pending.startedAt + UPGRADE_STALL_MS)).toBe("ready");
+        it("is live on the old build past the stall threshold, never stalled", () => {
+            expect(upgradePhase(stamped, null, buildA, pending.startedAt + UPGRADE_STALL_MS)).toBe("live");
         });
 
         it("is done on a new build even when the info still reports the old version", () => {
@@ -209,9 +227,9 @@ describe("upgradePhase", () => {
 describe("tabView", () => {
     const T = pending.startedAt;
 
-    it("takes a copy of the entry only while it is ready on the build it started from", () => {
+    it("takes a copy of the entry only while it is live on the build it started from", () => {
         const view = tabView(pending, null, runningAt("0.6.0"), "build-a", T + 60_000);
-        expect(view.phase).toBe("ready");
+        expect(view.phase).toBe("live");
         expect(view.held).toEqual({ ...pending, liveAt: T + 60_000 });
     });
 
@@ -237,7 +255,7 @@ describe("tabView", () => {
         const copy = { ...pending, liveAt: T + 60_000 };
         const view = tabView(null, copy, null, "build-a", T + 120_000);
         expect(view.entry).toEqual(copy);
-        expect(view.phase).toBe("ready");
+        expect(view.phase).toBe("live");
     });
 });
 
@@ -310,7 +328,7 @@ describe("upgrade sequences across tabs and reloads", () => {
         expect(sync(browser, tab, T + 1_000)).toBe("upgrading");
 
         tab.info = runningAt("0.6.0");
-        expect(sync(browser, tab, T + 20_000)).toBe("ready");
+        expect(sync(browser, tab, T + 20_000)).toBe("live");
         expect(parsePendingUpgrade(browser.raw, USER)).toEqual({ ...pending, liveAt: T + 20_000 });
 
         // Reload lands on the new build before /system/info answers: done at once, no upgrading flash.
@@ -326,14 +344,14 @@ describe("upgrade sequences across tabs and reloads", () => {
         const browser = browserWith(pending);
         const a = openTab("build-a", runningAt("0.6.0"));
         const b = openTab("build-a", runningAt("0.6.0"));
-        expect(sync(browser, a, T + 20_000)).toBe("ready");
-        expect(sync(browser, b, T + 21_000)).toBe("ready");
+        expect(sync(browser, a, T + 20_000)).toBe("live");
+        expect(sync(browser, b, T + 21_000)).toBe("live");
 
         expect(sync(browser, openTab("build-b"), T + 30_000)).toBe("done");
         expect(browser.toasts).toEqual(["Upgraded to v0.6.0"]);
 
         // B is still on the old build: its own copy keeps Reload available after the shared entry is gone.
-        expect(sync(browser, b, T + 40_000)).toBe("ready");
+        expect(sync(browser, b, T + 40_000)).toBe("live");
 
         expect(sync(browser, openTab("build-b", runningAt("0.6.0")), T + 50_000)).toBeNull();
         expect(browser.toasts).toHaveLength(1);
@@ -354,7 +372,7 @@ describe("upgrade sequences across tabs and reloads", () => {
         expect(sync(browser, a, T + minutes(11) + 1_000)).toBe("upgrading");
 
         a.info = runningAt("0.6.0");
-        expect(sync(browser, a, T + minutes(12))).toBe("ready");
+        expect(sync(browser, a, T + minutes(12))).toBe("live");
         expect(sync(browser, openTab("build-b"), T + minutes(13))).toBe("done");
         expect(browser.toasts).toEqual(["Upgraded to v0.6.0"]);
     });
@@ -381,12 +399,12 @@ describe("upgrade sequences across tabs and reloads", () => {
         expect(sync(browser, late, T + minutes(20))).toBe("stalled");
 
         late.info = runningAt("0.6.0");
-        expect(sync(browser, late, T + minutes(21))).toBe("ready");
+        expect(sync(browser, late, T + minutes(21))).toBe("live");
     });
 
     it("a -N-g<sha> version reaches the target and the done toast names that version", () => {
         const browser = browserWith(pending);
-        expect(sync(browser, openTab("build-a", runningAt("0.6.0-2-gabc1234")), T + minutes(1))).toBe("ready");
+        expect(sync(browser, openTab("build-a", runningAt("0.6.0-2-gabc1234")), T + minutes(1))).toBe("live");
         expect(sync(browser, openTab("build-b", runningAt("0.6.0-2-gabc1234")), T + minutes(2))).toBe("done");
         expect(browser.toasts).toEqual(["Upgraded to v0.6.0-2-gabc1234"]);
     });
@@ -397,7 +415,7 @@ describe("upgrade sequences across tabs and reloads", () => {
         expect(sync(browser, a, T + minutes(1))).toBe("upgrading");
 
         a.info = runningAt("0.6.0");
-        expect(sync(browser, a, T + minutes(2))).toBe("ready");
+        expect(sync(browser, a, T + minutes(2))).toBe("live");
 
         expect(sync(browser, openTab("build-b"), T + minutes(3))).toBe("done");
         expect(browser.toasts).toEqual(["Upgrade complete"]);
@@ -407,7 +425,7 @@ describe("upgrade sequences across tabs and reloads", () => {
         const stamped = { ...pending, liveAt: T + minutes(1) };
         const browser = browserWith(stamped);
         expect(parsePendingUpgrade(browser.raw, USER)).toEqual(stamped);
-        expect(sync(browser, openTab("build-a"), T + minutes(30))).toBe("ready");
+        expect(sync(browser, openTab("build-a"), T + minutes(30))).toBe("live");
     });
 });
 
@@ -463,7 +481,7 @@ describe("upgradePollInterval", () => {
     });
 
     it("does not poll otherwise", () => {
-        expect(upgradePollInterval("ready")).toBe(false);
+        expect(upgradePollInterval("live")).toBe(false);
         expect(upgradePollInterval("done")).toBe(false);
         expect(upgradePollInterval(null)).toBe(false);
     });
@@ -611,5 +629,139 @@ describe("updateTriggerAction", () => {
         expect(updateTriggerAction("upgrade", null, null)).toBe("ignore");
         expect(updateTriggerAction("upgrade", { ...info, upgradeAvailable: false }, null)).toBe("ignore");
         expect(updateTriggerAction("upgrade", { ...info, updateAvailable: false }, null)).toBe("ignore");
+    });
+});
+
+describe("displayPhase", () => {
+    const LIVE_AT = 2_000;
+    const live = { liveAt: LIVE_AT, plainReloadBlocked: false };
+    const sw = (state: SwState, checkStartedAt: number | null = null): SwUpdate => ({
+        state,
+        checkStartedAt,
+        checkEndedAt: null,
+        fruitless: 0,
+    });
+    // A check that started after the server went live: it has seen the new build.
+    const fresh = LIVE_AT + 1;
+    const states: SwState[] = ["none", "checking", "downloading", "waiting", "current", "failed"];
+
+    describe("while the server is live", () => {
+        it.each<[SwState, DisplayPhase]>([
+            ["waiting", "ready"],
+            ["downloading", "downloading"],
+            ["checking", "downloading"],
+            ["failed", "downloading"],
+            ["none", "ready"],
+        ])("sw %s shows %s", (state, expected) => {
+            expect(displayPhase("live", sw(state, fresh), live)).toBe(expected);
+        });
+
+        it("shows ready for a current worker whose check began after the server went live", () => {
+            expect(displayPhase("live", sw("current", fresh), live)).toBe("ready");
+        });
+
+        it("shows downloading for a current worker whose check began before the server went live", () => {
+            expect(displayPhase("live", sw("current", LIVE_AT - 1), live)).toBe("downloading");
+        });
+
+        it("treats a current worker that never checked as stale", () => {
+            expect(displayPhase("live", sw("current", null), live)).toBe("downloading");
+        });
+
+        it("shows downloading for a current worker when a plain reload from this build was blocked", () => {
+            expect(displayPhase("live", sw("current", fresh), { ...live, plainReloadBlocked: true })).toBe(
+                "downloading",
+            );
+        });
+
+        it("still shows ready for a waiting worker when a plain reload was blocked", () => {
+            expect(displayPhase("live", sw("waiting", fresh), { ...live, plainReloadBlocked: true })).toBe("ready");
+        });
+    });
+
+    describe("without a live upgrade", () => {
+        it.each<[UpgradePhase | null]>([[null], ["upgrading"], ["stalled"], ["done"]])(
+            "keeps the server phase %s for a worker that is current, checking, failed or none",
+            (server) => {
+                for (const state of ["none", "checking", "current", "failed"] as const) {
+                    expect(displayPhase(server, sw(state, fresh), live)).toBe(server);
+                }
+            },
+        );
+
+        it("shows ready for a waiting worker with no tracked upgrade", () => {
+            expect(displayPhase(null, sw("waiting"), { liveAt: null, plainReloadBlocked: false })).toBe("ready");
+        });
+
+        it("shows downloading for a downloading worker with no tracked upgrade", () => {
+            expect(displayPhase(null, sw("downloading"), { liveAt: null, plainReloadBlocked: false })).toBe(
+                "downloading",
+            );
+        });
+
+        it("shows nothing for an idle worker with no tracked upgrade", () => {
+            for (const state of ["none", "checking", "current", "failed"] as const) {
+                expect(displayPhase(null, sw(state), { liveAt: null, plainReloadBlocked: false })).toBeNull();
+            }
+        });
+
+        it("shows the upgrading and stalled server phases over a current worker", () => {
+            expect(displayPhase("upgrading", sw("current"), live)).toBe("upgrading");
+            expect(displayPhase("stalled", sw("current"), live)).toBe("stalled");
+        });
+
+        it("keeps done unless a worker is downloading or waiting for a later release", () => {
+            expect(displayPhase("done", sw("checking"), live)).toBe("done");
+            expect(displayPhase("done", sw("downloading"), live)).toBe("downloading");
+            expect(displayPhase("done", sw("waiting"), live)).toBe("ready");
+        });
+    });
+
+    it("never shows the raw live phase, whatever the service worker is doing", () => {
+        for (const state of states) {
+            for (const ctx of [live, { ...live, plainReloadBlocked: true }]) {
+                const result = displayPhase("live", sw(state, fresh), ctx);
+                expect(["downloading", "ready"]).toContain(result);
+            }
+        }
+    });
+});
+
+describe("plainReloadBlocked", () => {
+    it("is blocked only for a reload stamped from the same build", () => {
+        expect(plainReloadBlocked({ ...pending, plainReloadFrom: "build-a" }, "build-a")).toBe(true);
+        expect(plainReloadBlocked({ ...pending, plainReloadFrom: "build-a" }, "build-b")).toBe(false);
+        expect(plainReloadBlocked(pending, "build-a")).toBe(false);
+        expect(plainReloadBlocked(null, "build-a")).toBe(false);
+    });
+});
+
+describe("downloading in the upgrade UI", () => {
+    it("names the target in the nav label, and falls back without one", () => {
+        expect(upgradeNavLabel("downloading", "0.6.0")).toBe("Downloading v0.6.0…");
+        expect(upgradeNavLabel("downloading", null)).toBe("Downloading the new version…");
+    });
+
+    it("shows the nav item with a spinner and no Reload action", () => {
+        expect(updateNavItem(false, "downloading", "0.6.0")).toEqual({
+            show: true,
+            label: "Downloading v0.6.0…",
+            icon: "pi pi-spin pi-spinner",
+            tone: "primary",
+            action: "dialog",
+        });
+    });
+
+    it("shows the nav item for a release pending alongside the download, without a reload action", () => {
+        expect(updateNavItem(true, "downloading", null)).toMatchObject({ show: true, action: "dialog" });
+    });
+
+    it("keeps the normal dialog body during a download, and off the confirm step", () => {
+        expect(updateDialogMode(info, "downloading", false)).toBe("normal");
+        expect(updateDialogMode(info, "downloading", true)).toBe("normal");
+    });
+
+    it("shows the badge while downloading", () => {
+        expect(upgradeBadgeVisible(false, "downloading")).toBe(true);
     });
 });

@@ -97,8 +97,15 @@ export function trackInteraction(): void {
     for (const type of INTERACTION_EVENTS) window.addEventListener(type, onInput, { passive: true });
 }
 
-/** Tells the scheduler what the upgrade flow knows about the server. */
+/** Tells the scheduler what the upgrade flow knows about the server. Unchanged context is not re-published. */
 export function setUpdateContext(ctx: UpdateCheckContext): void {
+    const current = liveContext.value;
+    if (
+        current.serverLive === ctx.serverLive &&
+        current.liveAt === ctx.liveAt &&
+        current.plainReloadBlocked === ctx.plainReloadBlocked
+    )
+        return;
     liveContext.value = ctx;
 }
 

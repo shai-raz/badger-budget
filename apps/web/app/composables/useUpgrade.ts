@@ -6,14 +6,17 @@ import { useUpdateNotice } from "./useUpdateNotice";
 import type { ISystemInfo } from "@badger/types";
 import { useAuthStore } from "~/stores/auth";
 import { getApiErrorMessage } from "~/utils/apiError";
-import { reloadToNewBuild } from "~/utils/reloadToNewBuild";
+import { controllerChangedWithin, reloadNow as runReloadNow } from "~/utils/reloadNow";
 import {
     PENDING_UPGRADE_KEY,
+    displayPhase,
     parsePendingUpgrade,
+    plainReloadBlocked,
     tabView,
     upgradeActionState,
     type PendingUpgrade,
 } from "~/utils/upgradeTracking";
+import { activateWaiting, checkForUpdate, setUpdateContext, useSwUpdate } from "./useSwUpdate";
 
 export const UPGRADE_TOAST_GROUP = "upgrade";
 
@@ -38,6 +41,8 @@ export const useUpgrade = () => {
     const stored = useLocalStorage<string | null>(PENDING_UPGRADE_KEY, null);
     const now = useNow({ interval: 15_000 });
 
+    const { state: swState } = useSwUpdate();
+
     const view = computed(() => {
         const userId = authStore.user?.id ?? null;
         // The copy is module scope, so it outlives a sign-out. Another user in the same tab must not inherit it.
@@ -45,8 +50,29 @@ export const useUpgrade = () => {
         return tabView(parsePendingUpgrade(stored.value, userId), ownHeld, info.value, buildId, now.value.getTime());
     });
     const pending = computed(() => view.value.entry);
-    const phase = computed(() => view.value.phase);
-    const actionState = computed(() => upgradeActionState(info.value, phase.value));
+    // The server phase (`live` while this page still runs the old build) and what the user sees: `live` becomes
+    // downloading or ready depending on this page's service worker.
+    const serverPhase = computed(() => view.value.phase);
+    const phase = computed(() =>
+        displayPhase(serverPhase.value, swState.value, {
+            liveAt: pending.value?.liveAt ?? null,
+            plainReloadBlocked: plainReloadBlocked(pending.value, buildId),
+        }),
+    );
+    const actionState = computed(() => upgradeActionState(info.value, serverPhase.value));
+    const targetVersion = computed(() => pending.value?.targetVersion ?? info.value?.latest ?? null);
+
+    // Tells the service-worker scheduler when the upgrade went live or a plain reload was blocked, so it checks at once
+    // or retries. Only the changes matter: the view re-derives every tick, and setUpdateContext ignores repeats.
+    watch(
+        () => ({
+            serverLive: serverPhase.value === "live",
+            liveAt: pending.value?.liveAt ?? null,
+            plainReloadBlocked: plainReloadBlocked(pending.value, buildId),
+        }),
+        (ctx) => setUpdateContext(ctx),
+        { immediate: true },
+    );
 
     // Records what this tab learned: its own copy, and the live stamp on the shared entry. Immediate, so a fresh load
     // runs it at setup. `held` is written only on a real change: the shared entry is re-parsed on every read, so a
@@ -88,6 +114,26 @@ export const useUpgrade = () => {
     const clear = () => {
         stored.value = null;
     };
+
+    // Written before a plain reload from a live upgrade, so the reloaded page does not take the same build as ready.
+    // Only the shared entry is stamped: a held copy whose shared entry is gone must not bring it back.
+    const markPlainReload = () => {
+        const shared = parsePendingUpgrade(stored.value, authStore.user?.id ?? null);
+        if (shared) stored.value = JSON.stringify({ ...shared, plainReloadFrom: buildId });
+    };
+
+    const controllerChanged = (ms: number) => controllerChangedWithin(navigator.serviceWorker, ms);
+
+    /** The user's Reload action. See utils/reloadNow.ts; the registration is never removed. */
+    const reloadNow = () =>
+        runReloadNow({
+            state: swState.value.state,
+            activateWaiting,
+            checkForUpdate,
+            controllerChanged,
+            markPlainReload: serverPhase.value === "live" ? markPlainReload : undefined,
+            reload: () => window.location.reload(),
+        });
 
     // The first tab that sees the finished upgrade takes the done toast and clears the shared entry. Other tabs keep
     // their own copy, so they still show Reload until they reload; later loads and new tabs find nothing to announce.
@@ -142,12 +188,14 @@ export const useUpgrade = () => {
         info,
         pending,
         phase,
+        serverPhase,
+        targetVersion,
         actionState,
         startUpgrade,
         triggerPending: triggerMutation.isPending,
         clear,
         claimDoneToast,
-        reloadNow: reloadToNewBuild,
+        reloadNow,
         showStarted,
     };
 };

@@ -13,7 +13,7 @@ import { AUTO_SYNC_TAG } from "./autoSyncNotices";
 export { AUTO_SYNC_TAG };
 
 // Pure push and click logic for the service worker. Structural interfaces stand in for the DOM and
-// WebWorker globals so this compiles under both libs and runs under node tests (see reloadToNewBuild.ts).
+// WebWorker globals so this compiles under both libs and runs under node tests (see utils/reloadNow.ts).
 
 /** NotificationOptions plus `actions`, which the DOM lib typings omit. */
 export interface ShowOptions extends NotificationOptions {

@@ -57,7 +57,7 @@ Visual rules are in [DESIGN.md](DESIGN.md#dialogs-and-forms).
 
 - `useUpgrade` keeps the upgrade this browser started in localStorage (`pendingUpgrade`, keyed by user id, shared across tabs); the server stays the source of truth. Phase, view and poll rules are pure functions in `utils/upgradeTracking.ts`; change them there, with tests.
 - `UpgradeToast` (mounted once in the layout) owns the `upgrade` toast group and the `/system/info` poll, which runs only while an upgrade is in flight. Toasts are announced in its `onMounted`: an announcement during setup is lost.
-- `reloadToNewBuild` is the only reload onto a new build, and runs only from the user's Reload action, never while polling: the PWA plugin reloads every tab when a new service worker activates.
+- `reloadNow` (`utils/reloadNow.ts`) is the only reload onto a new build, and runs only from the user's Reload action, never while polling: the PWA plugin reloads every tab when a new service worker activates.
 - `useSystemInfo` is keyed per user, since `upgradeAvailable` depends on the viewer's role.
 
 ## Cross-cutting rules
