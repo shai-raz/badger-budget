@@ -33,24 +33,46 @@ const DAY_MS = 86_400_000;
 /** The one refusal every failed run gets, so a caller cannot tell which check failed. */
 const runRejected = () => new UnauthorizedException("Auto-sync run rejected");
 
-/** Deletes a grant and its credential copies, for a device whose push subscription is gone for good. */
+/** Deletes a grant and its credential copies, for a device whose subscription was removed or moved to another user. */
 export async function deleteAutoSyncGrant(prisma: PrismaService, grantId: string): Promise<void> {
     await prisma.autoSyncCredential.deleteMany({ where: { grantId } });
     await prisma.autoSyncGrant.deleteMany({ where: { id: grantId } });
 }
 
-/** True while the grant's push subscription is live and still belongs to the grant's user. */
-export async function isGrantSubscriptionOwned(
+/**
+ * Unlinks a grant from a device subscription that is gone for good, keeping the grant and its credential copies. The
+ * subscription match is conditional, so a late failure never undoes a re-attach to a new subscription.
+ */
+export async function detachAutoSyncGrant(
+    prisma: PrismaService,
+    grantId: string,
+    subscriptionId: string | null,
+): Promise<void> {
+    await prisma.autoSyncGrant.updateMany({
+        where: { id: grantId, OR: [{ pushSubscriptionId: subscriptionId }, { pushSubscriptionId: null }] },
+        data: { pushSubscriptionId: null, runTokenHash: null, runTokenExpiresAt: null },
+    });
+}
+
+/**
+ * "owned" while the grant's push subscription is live and belongs to its user; "removed" when it was removed or moved
+ * to another user; "dead" when the row is gone or the grant has no subscription.
+ */
+export async function grantSubscriptionState(
     prisma: PrismaService,
     grant: { userId: string; pushSubscriptionId: string | null },
-): Promise<boolean> {
-    // A detached grant has no subscription to check (its device's subscription was deleted).
-    if (grant.pushSubscriptionId === null) return false;
-    const subscription = await prisma.pushSubscription.findFirst({
+): Promise<"owned" | "dead" | "removed"> {
+    if (grant.pushSubscriptionId === null) return "dead";
+    const owned = await prisma.pushSubscription.findFirst({
         where: { id: grant.pushSubscriptionId, userId: grant.userId, removedAt: null },
         select: { id: true },
     });
-    return subscription !== null;
+    if (owned) return "owned";
+    const row = await prisma.pushSubscription.findUnique({
+        where: { id: grant.pushSubscriptionId },
+        select: { id: true },
+    });
+    return row ? "removed" : "dead";
 }
 
 const GRANT_STATUS_SELECT = {
@@ -182,9 +204,11 @@ function toStatus(
     }
 
     const lastActivity = grant.lastRunAt ?? grant.createdAt;
+    // A detached grant has no device to receive its runs, so it is unreachable from the start.
     const unreachable =
-        grant.missedRuns >= AUTO_SYNC_UNREACHABLE_MISSES &&
-        now.getTime() - lastActivity.getTime() >= AUTO_SYNC_UNREACHABLE_AFTER_MS;
+        grant.pushSubscriptionId === null ||
+        (grant.missedRuns >= AUTO_SYNC_UNREACHABLE_MISSES &&
+            now.getTime() - lastActivity.getTime() >= AUTO_SYNC_UNREACHABLE_AFTER_MS);
 
     return {
         id: grant.id,
@@ -465,8 +489,8 @@ export class AutoSyncService {
             intervalCount: grant.intervalCount,
         };
 
-        // A device removed, or moved to another user, after the token was issued: refuse before the token is spent.
-        if (!(await isGrantSubscriptionOwned(this.prisma, runGrant))) throw runRejected();
+        // A device removed, moved to another user, or detached after the token was issued: refuse before the token is spent.
+        if ((await grantSubscriptionState(this.prisma, runGrant)) !== "owned") throw runRejected();
 
         const rows = await this.prisma.autoSyncCredential.findMany({
             where: { grantId: grant.id, connection: { deletedAt: null, isActive: true } },
@@ -541,10 +565,15 @@ export class AutoSyncService {
     /**
      * Pushes a run's result to the device that ran it, so "Syncing…" is always replaced. Auto-sync notices can't be
      * muted, so stored preferences are not consulted. A subscription that was removed, or now belongs to another user,
-     * gets nothing: the grant is deleted instead.
+     * gets nothing and its grant is deleted; one that is gone for good detaches the grant instead.
      */
     private async sendRunResult(grant: RunGrant, summary: SyncJobSummary): Promise<void> {
-        if (!(await isGrantSubscriptionOwned(this.prisma, grant))) {
+        const state = await grantSubscriptionState(this.prisma, grant);
+        if (state === "dead") {
+            await detachAutoSyncGrant(this.prisma, grant.id, grant.pushSubscriptionId);
+            return;
+        }
+        if (state === "removed") {
             await deleteAutoSyncGrant(this.prisma, grant.id);
             return;
         }
@@ -557,9 +586,9 @@ export class AutoSyncService {
             ttl: autoSyncRunTokenTtlMs(grant.intervalUnit, grant.intervalCount) / 1000,
         });
 
-        // The device subscription is gone for good, so the grant can never run again: delete it.
+        // The device subscription is gone for good: detach the grant so it never runs again, keeping its credentials.
         if (results.some((result) => result.outcome === "gone")) {
-            await deleteAutoSyncGrant(this.prisma, grant.id);
+            await detachAutoSyncGrant(this.prisma, grant.id, grant.pushSubscriptionId);
         }
     }
 

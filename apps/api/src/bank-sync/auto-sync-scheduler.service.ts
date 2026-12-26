@@ -9,7 +9,7 @@ import {
 } from "@badger/shared-data";
 import { PrismaService } from "../prisma/prisma.service";
 import { PushService } from "../notifications/push.service";
-import { AutoSyncService, deleteAutoSyncGrant, isGrantSubscriptionOwned } from "./auto-sync.service";
+import { AutoSyncService, deleteAutoSyncGrant, detachAutoSyncGrant, grantSubscriptionState } from "./auto-sync.service";
 import { jitterRunAt, nextScheduledRunAt, parseAutoSyncSchedule } from "./auto-sync-schedule";
 import { bankSyncConcurrency } from "./bank-sync.service";
 
@@ -111,6 +111,7 @@ export class AutoSyncSchedulerService {
             grants = await this.prisma.autoSyncGrant.findMany({
                 where: {
                     expiryWarnedAt: null,
+                    pushSubscriptionId: { not: null },
                     expiresAt: { gt: now, lte: new Date(now.getTime() + AUTO_SYNC_EXPIRY_WARNING_MS) },
                 },
                 select: { id: true, userId: true, pushSubscriptionId: true, timeZone: true, expiresAt: true },
@@ -152,7 +153,7 @@ export class AutoSyncSchedulerService {
         try {
             const [grants, activeJobs] = await Promise.all([
                 this.prisma.autoSyncGrant.findMany({
-                    where: { dueAt: { lte: now }, expiresAt: { gt: now } },
+                    where: { dueAt: { lte: now }, expiresAt: { gt: now }, pushSubscriptionId: { not: null } },
                     orderBy: { dueAt: "asc" },
                     select: DUE_GRANT_SELECT,
                 }),
@@ -174,8 +175,13 @@ export class AutoSyncSchedulerService {
                     continue;
                 }
 
-                // The device's subscription was removed, or now belongs to another user: this grant must not run.
-                if (!(await isGrantSubscriptionOwned(this.prisma, grant))) {
+                // The device's subscription is gone or no longer belongs to this user: this grant must not run.
+                const state = await grantSubscriptionState(this.prisma, grant);
+                if (state === "dead") {
+                    await detachAutoSyncGrant(this.prisma, grant.id, grant.pushSubscriptionId);
+                    continue;
+                }
+                if (state === "removed") {
                     await deleteAutoSyncGrant(this.prisma, grant.id);
                     continue;
                 }
@@ -207,9 +213,10 @@ export class AutoSyncSchedulerService {
                     },
                 );
 
-                // The device subscription is gone for good, so the grant can never run again: delete it.
+                // The device subscription is gone for good: detach so the grant never runs again. Its token was just
+                // issued, so detaching also clears it, and the schedule is not advanced.
                 if (results.some((result) => result.outcome === "gone")) {
-                    await deleteAutoSyncGrant(this.prisma, grant.id);
+                    await detachAutoSyncGrant(this.prisma, grant.id, grant.pushSubscriptionId);
                     continue;
                 }
 

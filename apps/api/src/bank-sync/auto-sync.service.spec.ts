@@ -48,7 +48,7 @@ describe("AutoSyncService", () => {
             deleteMany: jest.fn(),
         },
         autoSyncCredential: { findMany: jest.fn(), createMany: jest.fn(), deleteMany: jest.fn() },
-        pushSubscription: { findFirst: jest.fn() },
+        pushSubscription: { findFirst: jest.fn(), findUnique: jest.fn() },
         user: { findFirst: jest.fn() },
         $transaction: jest.fn(),
     };
@@ -163,6 +163,7 @@ describe("AutoSyncService", () => {
         mockPrisma.autoSyncCredential.findMany.mockResolvedValue([]);
         mockPrisma.scraperConnection.findMany.mockResolvedValue([]);
         mockPrisma.pushSubscription.findFirst.mockResolvedValue({ id: PUSH_ID });
+        mockPrisma.pushSubscription.findUnique.mockResolvedValue({ id: PUSH_ID });
     });
 
     afterEach(() => {
@@ -506,6 +507,17 @@ describe("AutoSyncService", () => {
             expect(status.unreachable).toBe(expected);
         });
 
+        it("reports a detached grant as unreachable, with no missed runs and a recent run", async () => {
+            mockPrisma.autoSyncGrant.findFirst.mockResolvedValueOnce(
+                grantRow({ pushSubscriptionId: null, missedRuns: 0, lastRunAt: NOW }),
+            );
+
+            const status = await service.getStatus(USER_ID, NOW);
+
+            expect(status.pushSubscriptionId).toBeNull();
+            expect(status.unreachable).toBe(true);
+        });
+
         it("measures unreachable from creation when no run has happened yet", async () => {
             mockPrisma.autoSyncGrant.findFirst.mockResolvedValueOnce(
                 grantRow({ missedRuns: 2, lastRunAt: null, createdAt: new Date(NOW.getTime() - 25 * 3_600_000) }),
@@ -606,6 +618,7 @@ describe("AutoSyncService", () => {
             expiresAt: Date;
             lastRunAt: Date | null;
             missedRuns: number;
+            pushSubscriptionId: string | null;
         };
         let stored: StoredRunState;
         let keyCheck: { keyCheckCt: string; keyCheckIv: string; keyCheckAuthTag: string };
@@ -629,6 +642,7 @@ describe("AutoSyncService", () => {
                 expiresAt: new Date(NOW.getTime() + 30 * DAY),
                 lastRunAt: null,
                 missedRuns: 0,
+                pushSubscriptionId: PUSH_ID,
             };
             const check = crypto.createGrantKeyCheck(grantKey(), GRANT_ID);
             keyCheck = { keyCheckCt: check.ciphertext, keyCheckIv: check.iv, keyCheckAuthTag: check.authTag };
@@ -641,7 +655,7 @@ describe("AutoSyncService", () => {
                           intervalUnit: "hours",
                           intervalCount: 1,
                           expiresAt: stored.expiresAt,
-                          pushSubscriptionId: PUSH_ID,
+                          pushSubscriptionId: stored.pushSubscriptionId,
                           runTokenHash: stored.runTokenHash,
                           ...keyCheck,
                       }
@@ -782,6 +796,19 @@ describe("AutoSyncService", () => {
                     where: { id: PUSH_ID, userId: USER_ID, removedAt: null },
                     select: { id: true },
                 });
+                expect(mockPrisma.autoSyncGrant.updateMany).not.toHaveBeenCalled();
+                expect(stored.runTokenHash).toBe(sha256Hex(token));
+                expect(mockBankSync.startSyncJob).not.toHaveBeenCalled();
+            });
+
+            it("refuses a detached grant with the same 401, before the token is spent", async () => {
+                const token = await issue();
+                stored.pushSubscriptionId = null;
+
+                await expect(service.run({ grantId: GRANT_ID, key: KEY, runToken: token }, NOW)).rejects.toThrow(
+                    new UnauthorizedException("Auto-sync run rejected"),
+                );
+                expect(mockPrisma.pushSubscription.findFirst).not.toHaveBeenCalled();
                 expect(mockPrisma.autoSyncGrant.updateMany).not.toHaveBeenCalled();
                 expect(stored.runTokenHash).toBe(sha256Hex(token));
                 expect(mockBankSync.startSyncJob).not.toHaveBeenCalled();
@@ -950,17 +977,39 @@ describe("AutoSyncService", () => {
                 );
             });
 
-            it("deletes the grant when its device subscription is gone", async () => {
+            it("detaches the grant when its device subscription is gone, keeping its credentials and clearing the token", async () => {
                 mockPush.send.mockResolvedValueOnce([{ subscriptionId: PUSH_ID, outcome: "gone", statusCode: 410 }]);
 
                 await finishRun(summaryOf({ newTransactions: 1 }));
 
-                expect(mockPrisma.autoSyncCredential.deleteMany).toHaveBeenCalledWith({ where: { grantId: GRANT_ID } });
-                expect(mockPrisma.autoSyncGrant.deleteMany).toHaveBeenCalledWith({ where: { id: GRANT_ID } });
+                expect(mockPrisma.autoSyncGrant.updateMany).toHaveBeenCalledWith({
+                    where: { id: GRANT_ID, OR: [{ pushSubscriptionId: PUSH_ID }, { pushSubscriptionId: null }] },
+                    data: { pushSubscriptionId: null, runTokenHash: null, runTokenExpiresAt: null },
+                });
+                expect(mockPrisma.autoSyncCredential.deleteMany).not.toHaveBeenCalled();
+                expect(mockPrisma.autoSyncGrant.deleteMany).not.toHaveBeenCalled();
+            });
+
+            it("detaches the grant without a push when its subscription row is gone", async () => {
+                // The run's own ownership check passes; the result push then finds the subscription gone.
+                mockPrisma.pushSubscription.findFirst
+                    .mockResolvedValueOnce({ id: PUSH_ID })
+                    .mockResolvedValueOnce(null);
+                mockPrisma.pushSubscription.findUnique.mockResolvedValueOnce(null);
+
+                await finishRun(summaryOf({ newTransactions: 1 }));
+
+                expect(mockPush.send).not.toHaveBeenCalled();
+                expect(mockPrisma.autoSyncGrant.updateMany).toHaveBeenCalledWith({
+                    where: { id: GRANT_ID, OR: [{ pushSubscriptionId: PUSH_ID }, { pushSubscriptionId: null }] },
+                    data: { pushSubscriptionId: null, runTokenHash: null, runTokenExpiresAt: null },
+                });
+                expect(mockPrisma.autoSyncCredential.deleteMany).not.toHaveBeenCalled();
+                expect(mockPrisma.autoSyncGrant.deleteMany).not.toHaveBeenCalled();
             });
 
             it("deletes the grant without a push when its device subscription was removed", async () => {
-                // The run's own ownership check passes; the result push then finds the subscription gone.
+                // The run's own ownership check passes; the result push then finds the subscription removed.
                 mockPrisma.pushSubscription.findFirst
                     .mockResolvedValueOnce({ id: PUSH_ID })
                     .mockResolvedValueOnce(null);
@@ -968,6 +1017,7 @@ describe("AutoSyncService", () => {
                 await finishRun(summaryOf({ newTransactions: 1 }));
 
                 expect(mockPush.send).not.toHaveBeenCalled();
+                expect(mockPrisma.autoSyncCredential.deleteMany).toHaveBeenCalledWith({ where: { grantId: GRANT_ID } });
                 expect(mockPrisma.autoSyncGrant.deleteMany).toHaveBeenCalledWith({ where: { id: GRANT_ID } });
             });
 
@@ -984,6 +1034,7 @@ describe("AutoSyncService", () => {
                     select: { id: true },
                 });
                 expect(mockPush.send).not.toHaveBeenCalled();
+                expect(mockPrisma.autoSyncCredential.deleteMany).toHaveBeenCalledWith({ where: { grantId: GRANT_ID } });
                 expect(mockPrisma.autoSyncGrant.deleteMany).toHaveBeenCalledWith({ where: { id: GRANT_ID } });
             });
 
