@@ -20,6 +20,7 @@ import {
     type NotificationContent,
 } from "@badger/shared-data";
 import type { IAutoSyncStatus } from "@badger/types";
+import { Prisma } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import { CredentialCryptoService, GrantDecryptError } from "../crypto/credential-crypto.service";
 import { BankSyncService } from "./bank-sync.service";
@@ -478,18 +479,26 @@ export class AutoSyncService {
         }
 
         const scheduledRunAt = nextScheduledRunAt(parsed.schedule, grant.timeZone, now, null);
-        const updated = await this.prisma.autoSyncGrant.update({
-            where: { id: grant.id },
-            data: {
-                pushSubscriptionId: subscription.id,
-                runTokenHash: null,
-                runTokenExpiresAt: null,
-                missedRuns: 0,
-                scheduledRunAt,
-                dueAt: jitterRunAt(scheduledRunAt, parsed.schedule.intervalUnit),
-            },
-            select: GRANT_STATUS_SELECT,
-        });
+        const updated = await this.prisma.autoSyncGrant
+            .update({
+                where: { id: grant.id },
+                data: {
+                    pushSubscriptionId: subscription.id,
+                    runTokenHash: null,
+                    runTokenExpiresAt: null,
+                    missedRuns: 0,
+                    scheduledRunAt,
+                    dueAt: jitterRunAt(scheduledRunAt, parsed.schedule.intervalUnit),
+                },
+                select: GRANT_STATUS_SELECT,
+            })
+            .catch((error: unknown): never => {
+                // Turned off, re-keyed or expired after the read above: the same answer as the lookup.
+                if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2025") {
+                    throw new NotFoundException("Auto-sync is not on");
+                }
+                throw error;
+            });
 
         return this.buildStatus(userId, updated, now);
     }

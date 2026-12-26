@@ -11,6 +11,7 @@ import {
     UnauthorizedException,
 } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
+import { Prisma } from "@prisma/client";
 import { AUTO_SYNC_JITTER_MS } from "./auto-sync-schedule";
 import { AUTO_SYNC_UNREACHABLE_AFTER_MS, AutoSyncService } from "./auto-sync.service";
 import { BankSyncService } from "./bank-sync.service";
@@ -630,10 +631,27 @@ describe("AutoSyncService", () => {
         });
 
         it("refuses a device key of the wrong length with 403", async () => {
-            await expect(service.attach(USER_ID, attachDto({ key: "a".repeat(43) }), NOW)).rejects.toThrow(
+            // 31 bytes encode to 42 characters. The length guard must reject it before the key check runs.
+            const shortKey = randomBytes(31).toString("base64url");
+            expect(Buffer.from(shortKey, "base64url").length).not.toBe(32);
+            const verifyKeyCheck = jest.spyOn(crypto, "verifyGrantKeyCheck");
+
+            await expect(service.attach(USER_ID, attachDto({ key: shortKey }), NOW)).rejects.toThrow(
                 ForbiddenException,
             );
+            expect(verifyKeyCheck).not.toHaveBeenCalled();
             expect(mockPrisma.autoSyncGrant.update).not.toHaveBeenCalled();
+        });
+
+        it("returns 404 when the grant is turned off between the lookup and the write", async () => {
+            mockPrisma.autoSyncGrant.update.mockRejectedValueOnce(
+                new Prisma.PrismaClientKnownRequestError("Record to update not found.", {
+                    code: "P2025",
+                    clientVersion: "test",
+                }),
+            );
+
+            await expect(service.attach(USER_ID, attachDto(), NOW)).rejects.toThrow(NotFoundException);
         });
 
         it("returns 404 when auto-sync is not on or has expired, scoped to live grants", async () => {
