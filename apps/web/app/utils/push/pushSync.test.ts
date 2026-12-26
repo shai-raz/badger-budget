@@ -44,7 +44,7 @@ function fakeRegistration(existing: PushSubscriptionLike | null) {
 }
 
 function syncDeps(overrides: Partial<PushSyncDeps> & { registration?: PushRegistrationLike } = {}) {
-    const register = vi.fn<PushSyncDeps["register"]>(() => Promise.resolve({}));
+    const register = vi.fn<PushSyncDeps["register"]>(() => Promise.resolve(registered("row-1")));
     const deps: PushSyncDeps = {
         permission: "granted",
         getRegistration: vi.fn(() => Promise.resolve(overrides.registration)),
@@ -60,14 +60,14 @@ describe("syncPushSubscription", () => {
     it("does nothing without permission", async () => {
         const { registration } = fakeRegistration(fakeSubscription(new Uint8Array([4, 9, 9, 9])));
         const { deps, register } = syncDeps({ permission: "default", registration });
-        await syncPushSubscription(deps);
+        expect(await syncPushSubscription(deps)).toBeNull();
         expect(deps.getRegistration).not.toHaveBeenCalled();
         expect(register).not.toHaveBeenCalled();
     });
 
     it("does nothing without a registration", async () => {
         const { deps, register } = syncDeps({ registration: undefined });
-        await syncPushSubscription(deps);
+        expect(await syncPushSubscription(deps)).toBeNull();
         expect(deps.fetchVapidKey).not.toHaveBeenCalled();
         expect(register).not.toHaveBeenCalled();
     });
@@ -75,10 +75,26 @@ describe("syncPushSubscription", () => {
     it("does nothing without a subscription", async () => {
         const { registration } = fakeRegistration(null);
         const { deps, register } = syncDeps({ registration });
-        await syncPushSubscription(deps);
+        expect(await syncPushSubscription(deps)).toBeNull();
         expect(deps.fetchVapidKey).not.toHaveBeenCalled();
         expect(registration.pushManager.subscribe).not.toHaveBeenCalled();
         expect(register).not.toHaveBeenCalled();
+    });
+
+    it("resolves with the row id the server returned for the registered subscription", async () => {
+        const { registration } = fakeRegistration(fakeSubscription(new Uint8Array([4, 9, 9, 9])));
+        const { deps, register } = syncDeps({ registration });
+        register.mockResolvedValueOnce(registered("row-42"));
+
+        expect(await syncPushSubscription(deps)).toBe("row-42");
+    });
+
+    it("resolves null when the endpoint was removed on the server", async () => {
+        const { registration } = fakeRegistration(fakeSubscription(new Uint8Array([4, 9, 9, 9])));
+        const { deps, register } = syncDeps({ registration });
+        register.mockRejectedValueOnce(apiError(410));
+
+        expect(await syncPushSubscription(deps)).toBeNull();
     });
 
     it("re-subscribes with the new key when the stored key differs, then registers the new subscription", async () => {
@@ -175,7 +191,7 @@ describe("syncPushSubscription with a removed endpoint", () => {
         const { deps, register } = syncDeps({ registration });
         register.mockRejectedValueOnce(apiError(410));
 
-        await expect(syncPushSubscription(deps)).resolves.toBeUndefined();
+        await expect(syncPushSubscription(deps)).resolves.toBeNull();
 
         expect(existing.unsubscribe).toHaveBeenCalledTimes(1);
         expect(registration.pushManager.subscribe).not.toHaveBeenCalled();
