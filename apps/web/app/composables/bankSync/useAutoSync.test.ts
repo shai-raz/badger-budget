@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { IAutoSyncStatus } from "@badger/types";
 import type { ApiClient } from "@badger/api-client";
+import type { RepairResult } from "../../utils/push/autoSyncRepair";
 import { AUTO_SYNC_ERROR_MESSAGES, AutoSyncError, autoSyncErrorMessage, useAutoSync } from "./useAutoSync";
 import { REPAIR_CARD_WAIT_MS, runRepair, useAutoSyncRepair } from "./useAutoSyncRepair";
 
@@ -532,6 +533,58 @@ describe("useAutoSync.paused", () => {
         } finally {
             vi.useRealTimers();
         }
+    });
+});
+
+describe("useAutoSync.paused after enable or renew", () => {
+    beforeEach(() => {
+        useAutoSyncRepair().subscriptionId.value = null;
+    });
+
+    it("is not paused right after a first enable, when the app-start repair recorded no subscription", async () => {
+        const autoSync = useAutoSync();
+
+        await autoSync.enable({ pin: "1234", schedule: { ...HOURS_SCHEDULE }, durationDays: 30 });
+
+        expect(autoSync.holdsGrant.value).toBe(true);
+        expect(useAutoSyncRepair().subscriptionId.value).toBe("sub-1");
+        expect(autoSync.paused.value).toBe(false);
+    });
+
+    it("is not paused after a renew that moves the grant to a new subscription id", async () => {
+        useAutoSyncRepair().subscriptionId.value = "sub-1";
+        api.getAutoSync.mockResolvedValueOnce({ autoSync: HOURS_STATUS });
+        keyStore.load.mockResolvedValueOnce({ grantId: "grant-1", key: "k", apiBaseUrl: "/api/v1" });
+        const autoSync = useAutoSync();
+        await autoSync.refresh();
+        pushDevice.enable.mockResolvedValueOnce("sub-2");
+        api.enableAutoSync.mockResolvedValueOnce({ ...HOURS_STATUS, pushSubscriptionId: "sub-2" });
+
+        await autoSync.renew("1234");
+
+        expect(api.enableAutoSync.mock.calls[0]?.[0]).toMatchObject({ pushSubscriptionId: "sub-2" });
+        expect(useAutoSyncRepair().subscriptionId.value).toBe("sub-2");
+        expect(autoSync.paused.value).toBe(false);
+    });
+});
+
+describe("useAutoSync.attach during a background repair", () => {
+    it("keeps the subscription from Fix when the in-flight repair then fails with none", async () => {
+        useAutoSyncRepair().subscriptionId.value = null;
+        let finishRepair!: (value: RepairResult) => void;
+        repairAutoSync.mockReturnValueOnce(new Promise<RepairResult>((resolve) => (finishRepair = resolve)));
+        const pending = runRepair(api as unknown as ApiClient);
+        keyStore.load.mockResolvedValue({ grantId: "grant-1", key: "k", apiBaseUrl: "/api/v1" });
+        api.attachAutoSync.mockResolvedValueOnce({ ...HOURS_STATUS, pushSubscriptionId: "sub-1" });
+        api.getAutoSync.mockResolvedValueOnce({ autoSync: { ...HOURS_STATUS, pushSubscriptionId: "sub-1" } });
+        const autoSync = useAutoSync();
+
+        await autoSync.attach();
+        finishRepair({ outcome: "failed", subscriptionId: null });
+        await pending;
+
+        expect(useAutoSyncRepair().subscriptionId.value).toBe("sub-1");
+        expect(autoSync.paused.value).toBe(false);
     });
 });
 

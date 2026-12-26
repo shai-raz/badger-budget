@@ -12,6 +12,8 @@ export const REPAIR_CARD_WAIT_MS = 20_000;
 const state = ref<"idle" | "running" | "done">("idle");
 /** This browser's push subscription row id, as of the last repair. */
 const subscriptionId = ref<string | null>(null);
+/** Bumped each time the subscription is recorded outside a repair, so an older repair's result does not overwrite it. */
+let recordedGeneration = 0;
 /** Bumped each time a repair attaches the grant, so the card can quiet-refresh. */
 const fixedCount = ref(0);
 const cardWaitElapsed = ref(false);
@@ -19,6 +21,12 @@ const runningForCard = computed(() => state.value === "running" && !cardWaitElap
 
 let inFlight: Promise<RepairOutcome> | null = null;
 let cardTimer: ReturnType<typeof setTimeout> | undefined;
+
+/** Records the subscription this browser just attached (Fix or enable). A repair still in flight then keeps it. */
+function recordSubscription(id: string): void {
+    subscriptionId.value = id;
+    recordedGeneration += 1;
+}
 
 async function subscribeAndRegister(apiClient: ApiClient): Promise<string | null> {
     try {
@@ -61,11 +69,13 @@ export function runRepair(apiClient: ApiClient): Promise<RepairOutcome> {
         cardWaitElapsed.value = true;
     }, REPAIR_CARD_WAIT_MS);
 
+    const generation = recordedGeneration;
     inFlight = repairAutoSync(repairDeps(apiClient))
         .then((result) => {
             clearTimeout(cardTimer);
             state.value = "done";
-            subscriptionId.value = result.subscriptionId;
+            // A manual attach or enable during this run recorded a newer subscription; keep it over this run's result.
+            if (generation === recordedGeneration) subscriptionId.value = result.subscriptionId;
             if (result.outcome === "attached") fixedCount.value += 1;
             return result.outcome;
         })
@@ -76,5 +86,5 @@ export function runRepair(apiClient: ApiClient): Promise<RepairOutcome> {
 }
 
 export function useAutoSyncRepair() {
-    return { state, subscriptionId, fixedCount, runningForCard };
+    return { state, subscriptionId, fixedCount, runningForCard, recordSubscription };
 }

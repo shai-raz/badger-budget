@@ -154,6 +154,7 @@ export function useAutoSync() {
             pushSubscriptionId,
             durationDays: input.durationDays,
         });
+        repair.recordSubscription(pushSubscriptionId);
         try {
             await saveAutoSyncKey({
                 grantId: result.id,
@@ -194,7 +195,7 @@ export function useAutoSync() {
         const record = await loadAutoSyncKey();
         if (!record) throw new AutoSyncError("key-missing");
         const result = await apiClient.attachAutoSync({ key: record.key, pushSubscriptionId });
-        repair.subscriptionId.value = pushSubscriptionId;
+        repair.recordSubscription(pushSubscriptionId);
         status.value = result;
         await refresh({ quiet: true }).catch(() => undefined);
         return result;
