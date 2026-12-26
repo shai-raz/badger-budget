@@ -1,0 +1,234 @@
+import { describe, expect, it } from "vitest";
+import {
+    applySwEvent,
+    autoSwitchDecision,
+    deriveSwState,
+    initialSwUpdate,
+    nextUpdateCheck,
+    RETRY_DELAYS_MS,
+    retryDelayMs,
+    shouldReloadOnControllerChange,
+    type SwRegistrationLike,
+    type SwUpdate,
+} from "./swUpdate";
+
+const idle: SwRegistrationLike = { installing: null, waiting: null };
+const installing: SwRegistrationLike = { installing: {}, waiting: null };
+const waiting: SwRegistrationLike = { installing: null, waiting: {} };
+
+const sw = (overrides: Partial<SwUpdate> = {}): SwUpdate => ({
+    state: "current",
+    checkStartedAt: null,
+    checkEndedAt: null,
+    fruitless: 0,
+    ...overrides,
+});
+
+const NO_LIVE = { serverLive: false, liveAt: null, plainReloadBlocked: false };
+
+describe("initialSwUpdate", () => {
+    it("starts checking when a service worker is supported, none when not", () => {
+        expect(initialSwUpdate(true)).toEqual({
+            state: "checking",
+            checkStartedAt: null,
+            checkEndedAt: null,
+            fruitless: 0,
+        });
+        expect(initialSwUpdate(false).state).toBe("none");
+    });
+});
+
+describe("deriveSwState", () => {
+    it("is waiting whenever a worker is waiting, whatever the event", () => {
+        expect(deriveSwState(waiting, "check-resolved", true)).toBe("waiting");
+        expect(deriveSwState(waiting, "check-rejected", true)).toBe("waiting");
+        expect(deriveSwState(waiting, "redundant", true)).toBe("waiting");
+    });
+
+    it("is downloading whenever a worker is installing and none is waiting", () => {
+        expect(deriveSwState(installing, "check-resolved", true)).toBe("downloading");
+        expect(deriveSwState(installing, "redundant", true)).toBe("downloading");
+        expect(deriveSwState(installing, "installed", true)).toBe("downloading");
+    });
+
+    it("is checking when a check starts with nothing waiting or installing", () => {
+        expect(deriveSwState(idle, "check-start", true)).toBe("checking");
+    });
+
+    it("is current when a check resolves with nothing new", () => {
+        expect(deriveSwState(idle, "check-resolved", true)).toBe("current");
+    });
+
+    it("is failed when a check is rejected with nothing waiting or installing", () => {
+        expect(deriveSwState(idle, "check-rejected", true)).toBe("failed");
+    });
+
+    it("is failed when a download turns redundant with nothing waiting or installing", () => {
+        expect(deriveSwState(idle, "redundant", true)).toBe("failed");
+    });
+
+    it("is downloading, not failed, when a download turns redundant while a newer worker installs", () => {
+        expect(deriveSwState(installing, "redundant", true)).toBe("downloading");
+    });
+
+    it("is failed when registering fails and a worker already controls the page", () => {
+        expect(deriveSwState(null, "register-failed", true)).toBe("failed");
+    });
+
+    it("is none when registering fails and no worker controls the page", () => {
+        expect(deriveSwState(null, "register-failed", false)).toBe("none");
+    });
+
+    it("is waiting after an install finishes with a worker waiting", () => {
+        expect(deriveSwState(waiting, "installed", true)).toBe("waiting");
+    });
+
+    it("is current when a worker finishes installing and nothing is waiting (first install)", () => {
+        expect(deriveSwState(idle, "installed", false)).toBe("current");
+    });
+
+    it("is downloading when an installing event arrives before the registration shows it", () => {
+        expect(deriveSwState(idle, "installing", true)).toBe("downloading");
+    });
+});
+
+describe("applySwEvent", () => {
+    it("records the check start time", () => {
+        const next = applySwEvent(initialSwUpdate(true), idle, "check-start", true, 1_000);
+        expect(next).toMatchObject({ state: "checking", checkStartedAt: 1_000 });
+    });
+
+    it("records the end time and counts a fruitless check when nothing is new", () => {
+        const next = applySwEvent(
+            sw({ state: "checking", checkStartedAt: 1_000 }),
+            idle,
+            "check-resolved",
+            true,
+            2_000,
+        );
+        expect(next).toEqual({ state: "current", checkStartedAt: 1_000, checkEndedAt: 2_000, fruitless: 1 });
+    });
+
+    it("counts each failed check, so the backoff grows", () => {
+        const first = applySwEvent(sw({ state: "checking" }), idle, "check-rejected", true, 1_000);
+        const second = applySwEvent(first, idle, "check-rejected", true, 2_000);
+        expect(first).toMatchObject({ state: "failed", checkEndedAt: 1_000, fruitless: 1 });
+        expect(second).toMatchObject({ state: "failed", checkEndedAt: 2_000, fruitless: 2 });
+    });
+
+    it("resets the fruitless count when a download starts", () => {
+        const next = applySwEvent(sw({ state: "failed", fruitless: 3 }), installing, "installing", true, 1_000);
+        expect(next).toMatchObject({ state: "downloading", fruitless: 0 });
+    });
+
+    it("resets the fruitless count when a version is waiting", () => {
+        const next = applySwEvent(sw({ state: "downloading", fruitless: 2 }), waiting, "installed", true, 1_000);
+        expect(next).toMatchObject({ state: "waiting", fruitless: 0 });
+    });
+
+    it("does not count a check that is still running", () => {
+        const checking = applySwEvent(sw({ fruitless: 2 }), idle, "check-start", true, 1_000);
+        expect(checking).toMatchObject({ state: "checking", fruitless: 2 });
+    });
+
+    it("counts a download superseded by a newer worker as downloading, not failed", () => {
+        const superseded = applySwEvent(sw({ fruitless: 2 }), installing, "redundant", true, 1_000);
+        expect(superseded).toMatchObject({ state: "downloading", fruitless: 0, checkEndedAt: null });
+    });
+
+    it("keeps the previous timestamps for states that end no check", () => {
+        const prev = sw({ checkStartedAt: 500, checkEndedAt: 600, fruitless: 1 });
+        expect(applySwEvent(prev, installing, "installing", true, 1_000)).toMatchObject({
+            state: "downloading",
+            checkStartedAt: 500,
+            checkEndedAt: 600,
+        });
+    });
+});
+
+describe("shouldReloadOnControllerChange", () => {
+    it("reloads when the page had a controller at load and is not reloading yet", () => {
+        expect(shouldReloadOnControllerChange(true, false)).toBe(true);
+    });
+
+    it("never reloads on the first install, when the page had no controller (AC7)", () => {
+        expect(shouldReloadOnControllerChange(false, false)).toBe(false);
+    });
+
+    it("does not reload a second time once a reload is underway", () => {
+        expect(shouldReloadOnControllerChange(true, true)).toBe(false);
+    });
+});
+
+describe("autoSwitchDecision", () => {
+    it("switches when a version was waiting at open, even with the page touched (A3)", () => {
+        expect(autoSwitchDecision(true, false)).toBe("switch");
+        expect(autoSwitchDecision(true, true)).toBe("switch");
+    });
+
+    it("switches when a download finishes after open and the page is untouched (A4)", () => {
+        expect(autoSwitchDecision(false, false)).toBe("switch");
+    });
+
+    it("shows the toast when a download finishes after open and the user has interacted (A4)", () => {
+        expect(autoSwitchDecision(false, true)).toBe("toast");
+    });
+});
+
+describe("retryDelayMs", () => {
+    it("follows the backoff sequence 10 s, 30 s, 1 min, 2 min, 5 min", () => {
+        expect([1, 2, 3, 4, 5].map(retryDelayMs)).toEqual([10_000, 30_000, 60_000, 120_000, 300_000]);
+        expect(RETRY_DELAYS_MS).toEqual([10_000, 30_000, 60_000, 120_000, 300_000]);
+    });
+
+    it("caps at 5 min however many checks have failed", () => {
+        expect(retryDelayMs(6)).toBe(300_000);
+        expect(retryDelayMs(100)).toBe(300_000);
+    });
+
+    it("starts at 10 s before any failure is counted", () => {
+        expect(retryDelayMs(0)).toBe(10_000);
+    });
+});
+
+describe("nextUpdateCheck", () => {
+    const now = 1_000_000;
+
+    it("does nothing while a check, a download or a waiting version is in progress", () => {
+        for (const state of ["checking", "downloading", "waiting", "none"] as const) {
+            expect(nextUpdateCheck(sw({ state }), { ...NO_LIVE, serverLive: true, liveAt: now }, now)).toEqual({
+                kind: "none",
+            });
+        }
+    });
+
+    it("checks again now when a current check started before the server went live (stale check)", () => {
+        const ctx = { serverLive: true, liveAt: 900_000, plainReloadBlocked: false };
+        expect(nextUpdateCheck(sw({ checkStartedAt: 800_000 }), ctx, now)).toEqual({ kind: "now" });
+    });
+
+    it("retries a failed check after the backoff for its failure count", () => {
+        const failed = sw({ state: "failed", checkEndedAt: now, fruitless: 2 });
+        expect(nextUpdateCheck(failed, NO_LIVE, now)).toEqual({ kind: "at", at: now + 30_000 });
+    });
+
+    it("retries a blocked plain reload after the backoff while the server is live", () => {
+        const ctx = { serverLive: true, liveAt: 0, plainReloadBlocked: true };
+        const current = sw({ checkStartedAt: 10, checkEndedAt: now, fruitless: 1 });
+        expect(nextUpdateCheck(current, ctx, now)).toEqual({ kind: "at", at: now + 10_000 });
+    });
+
+    it("does nothing for a current, fresh check", () => {
+        const ctx = { serverLive: true, liveAt: 0, plainReloadBlocked: false };
+        expect(nextUpdateCheck(sw({ checkStartedAt: 10 }), ctx, now)).toEqual({ kind: "none" });
+    });
+
+    it("does nothing for a current check when the server is not live, even if the check is old", () => {
+        expect(nextUpdateCheck(sw({ checkStartedAt: 10 }), NO_LIVE, now)).toEqual({ kind: "none" });
+    });
+
+    it("does nothing for a current check when the server is not live, even if a plain reload was blocked", () => {
+        const ctx = { serverLive: false, liveAt: null, plainReloadBlocked: true };
+        expect(nextUpdateCheck(sw({ checkEndedAt: now, fruitless: 1 }), ctx, now)).toEqual({ kind: "none" });
+    });
+});

@@ -3,8 +3,15 @@
 import { loadAutoSyncKey } from "../app/utils/push/autoSyncKeyStore";
 import { closeTaggedNotifications } from "../app/utils/push/autoSyncNotices";
 import { handleNotificationClick, handlePush } from "../app/utils/push/swHandlers";
+import { UPDATE_FLOW_MARKER } from "../app/utils/swUpdate";
 
 declare const self: ServiceWorkerGlobalScope;
+
+// Apps installed before the marker existed never send SKIP_WAITING, so a worker that waited would be unregistered
+// by their Reload. Without the marker this worker activates itself; with it, the new version waits for SKIP_WAITING.
+self.addEventListener("install", (event) =>
+    event.waitUntil(caches.has(UPDATE_FLOW_MARKER).then((ok) => (ok ? undefined : self.skipWaiting()))),
+);
 
 self.addEventListener("push", (event) =>
     keepAlive(

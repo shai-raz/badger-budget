@@ -117,7 +117,11 @@ export default defineNuxtConfig({
     },
 
     pwa: {
-        registerType: "autoUpdate",
+        // A new worker waits until the page asks for it (SKIP_WAITING); plugins/sw-update.client.ts registers the worker
+        // and owns the reload. An app installed before this release never asks, so sw/sw-push.ts skips waiting for it.
+        registerType: "prompt",
+        injectRegister: false,
+        client: { registerPlugin: false },
         manifest: {
             name: "Badger Budget",
             short_name: "Badger",
@@ -150,6 +154,8 @@ export default defineNuxtConfig({
             globPatterns: ["**/*.{js,css,html,png,svg,ico,woff2}"],
             // Push and notification-click handlers, built by modules/sw-push.ts.
             importScripts: ["sw-push.js"],
+            // Claims the open tabs when a worker activates. No skipWaiting: activation waits for SKIP_WAITING.
+            clientsClaim: true,
             // SPA fallback for offline navigation; never intercept API calls
             navigateFallback: "/",
             // /oauth/ must come from the network so it carries the frame-blocking headers
