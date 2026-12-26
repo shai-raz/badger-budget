@@ -42,8 +42,10 @@ export async function deleteAutoSyncGrant(prisma: PrismaService, grantId: string
 /** True while the grant's push subscription is live and still belongs to the grant's user. */
 export async function isGrantSubscriptionOwned(
     prisma: PrismaService,
-    grant: { userId: string; pushSubscriptionId: string },
+    grant: { userId: string; pushSubscriptionId: string | null },
 ): Promise<boolean> {
+    // A detached grant has no subscription to check (its device's subscription was deleted).
+    if (grant.pushSubscriptionId === null) return false;
     const subscription = await prisma.pushSubscription.findFirst({
         where: { id: grant.pushSubscriptionId, userId: grant.userId, removedAt: null },
         select: { id: true },
@@ -72,7 +74,7 @@ const GRANT_STATUS_SELECT = {
 type GrantStatusRow = {
     id: string;
     deviceLabel: string;
-    pushSubscriptionId: string;
+    pushSubscriptionId: string | null;
     intervalUnit: string;
     intervalCount: number;
     windowStartMinute: number | null;
@@ -93,7 +95,7 @@ type ConnectionRef = { id: string; displayName: string };
 type RunGrant = {
     id: string;
     userId: string;
-    pushSubscriptionId: string;
+    pushSubscriptionId: string | null;
     intervalUnit: AutoSyncIntervalUnit;
     intervalCount: number;
 };

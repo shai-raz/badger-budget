@@ -111,8 +111,18 @@ export class PushSubscriptionsService {
         });
     }
 
-    /** Idempotent: an endpoint that is not registered for the caller is not an error. */
+    /**
+     * Idempotent: an endpoint that is not registered for the caller is not an error. The grants go first and explicitly:
+     * deleting the subscription would only detach them (the grant's push link is SET NULL).
+     */
     async unregister(userId: string, endpoint: string): Promise<void> {
-        await this.prisma.pushSubscription.deleteMany({ where: { userId, endpoint } });
+        await this.prisma.$transaction(async (tx) => {
+            const subscriptions = await tx.pushSubscription.findMany({
+                where: { userId, endpoint },
+                select: { id: true },
+            });
+            for (const { id } of subscriptions) await deleteGrantsOfSubscription(tx, id);
+            await tx.pushSubscription.deleteMany({ where: { userId, endpoint } });
+        });
     }
 }

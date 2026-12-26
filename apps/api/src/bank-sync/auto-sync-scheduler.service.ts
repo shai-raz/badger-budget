@@ -34,7 +34,7 @@ const DUE_GRANT_SELECT = {
 type DueGrant = {
     id: string;
     userId: string;
-    pushSubscriptionId: string;
+    pushSubscriptionId: string | null;
     intervalUnit: string;
     intervalCount: number;
     windowStartMinute: number | null;
@@ -44,7 +44,13 @@ type DueGrant = {
     scheduledRunAt: Date;
 };
 
-type ExpiringGrant = { id: string; userId: string; pushSubscriptionId: string; timeZone: string; expiresAt: Date };
+type ExpiringGrant = {
+    id: string;
+    userId: string;
+    pushSubscriptionId: string | null;
+    timeZone: string;
+    expiresAt: Date;
+};
 
 /** The day and month a grant's expiry falls on, in the grant's own time zone. */
 function formatExpiryDate(expiresAt: Date, timeZone: string): string {

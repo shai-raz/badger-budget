@@ -11,7 +11,7 @@ const NOW = new Date("2026-11-11T05:31:00Z");
 type GrantRow = {
     id: string;
     userId: string;
-    pushSubscriptionId: string;
+    pushSubscriptionId: string | null;
     intervalUnit: string;
     intervalCount: number;
     windowStartMinute: number | null;
@@ -239,6 +239,17 @@ describe("AutoSyncSchedulerService", () => {
     });
 
     describe("device ownership", () => {
+        it("deletes a detached grant (its push subscription is null) without checking or pushing", async () => {
+            givenGrants([dailyGrant({ pushSubscriptionId: null })]);
+
+            await service.tick(NOW);
+
+            expect(mockPrisma.pushSubscription.findFirst).not.toHaveBeenCalled();
+            expect(mockAutoSync.issueRunToken).not.toHaveBeenCalled();
+            expect(mockPush.send).not.toHaveBeenCalled();
+            expect(mockPrisma.autoSyncGrant.deleteMany).toHaveBeenCalledWith({ where: { id: "grant-1" } });
+        });
+
         it("deletes a grant whose push subscription was removed, without pushing", async () => {
             givenGrants([dailyGrant()]);
             mockPrisma.pushSubscription.findFirst.mockResolvedValueOnce(null);
