@@ -493,7 +493,7 @@ export class AutoSyncService {
                 select: GRANT_STATUS_SELECT,
             })
             .catch((error: unknown): never => {
-                // Turned off, re-keyed or expired after the read above: the same answer as the lookup.
+                // Deleted (turned off or re-enabled) after the read above: the same answer as the lookup.
                 if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2025") {
                     throw new NotFoundException("Auto-sync is not on");
                 }
