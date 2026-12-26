@@ -1,12 +1,13 @@
 import { randomBytes } from "crypto";
 import { inspect } from "util";
-import { BadRequestException, HttpException, Logger, UnauthorizedException } from "@nestjs/common";
+import { BadRequestException, ForbiddenException, HttpException, Logger, UnauthorizedException } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { Test, TestingModule } from "@nestjs/testing";
 import type { ScraperConnection } from "@prisma/client";
 import { AutoSyncService } from "./auto-sync.service";
 import { BankSyncService } from "./bank-sync.service";
 import type { CredentialSource } from "./credential-source";
+import { AttachAutoSyncDto } from "./dto/attach-auto-sync.dto";
 import { EnableAutoSyncDto } from "./dto/enable-auto-sync.dto";
 import { PrismaService } from "../prisma/prisma.service";
 import { PushService } from "../notifications/push.service";
@@ -40,6 +41,7 @@ describe("auto-sync secrets stay out of logs and errors (AC11)", () => {
     const mockPrisma = {
         scraperConnection: { findMany: jest.fn() },
         autoSyncGrant: {
+            findFirst: jest.fn(),
             findUnique: jest.fn(),
             updateMany: jest.fn(),
             update: jest.fn(),
@@ -150,6 +152,29 @@ describe("auto-sync secrets stay out of logs and errors (AC11)", () => {
 
             expect(error).toBeInstanceOf(BadRequestException);
             expectClean(exposed(error) + emitted());
+        });
+    });
+
+    describe("attach", () => {
+        it("does not expose the device key when it is wrong", async () => {
+            const wrongKey = randomBytes(32).toString("base64url");
+            const dto = Object.assign(new AttachAutoSyncDto(), { key: wrongKey, pushSubscriptionId: PUSH_ID });
+            const check = credentialCrypto.createGrantKeyCheck(
+                credentialCrypto.deriveGrantKey(Buffer.from(KEY, "base64url"), GRANT_ID),
+                GRANT_ID,
+            );
+            mockPrisma.autoSyncGrant.findFirst.mockResolvedValue({
+                id: GRANT_ID,
+                pushSubscriptionId: null,
+                keyCheckCt: check.ciphertext,
+                keyCheckIv: check.iv,
+                keyCheckAuthTag: check.authTag,
+            });
+
+            const error = await service.attach(USER_ID, dto).catch((e: unknown) => e);
+
+            expect(error).toBeInstanceOf(ForbiddenException);
+            expectClean(exposed(error) + emitted(), [wrongKey]);
         });
     });
 

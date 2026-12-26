@@ -1,5 +1,12 @@
 import { randomBytes, randomUUID } from "crypto";
-import { BadRequestException, Injectable, Logger, NotFoundException, UnauthorizedException } from "@nestjs/common";
+import {
+    BadRequestException,
+    ForbiddenException,
+    Injectable,
+    Logger,
+    NotFoundException,
+    UnauthorizedException,
+} from "@nestjs/common";
 import {
     AUTO_SYNC_KEY_BYTES,
     DEFAULT_AUTO_SYNC_DURATION_DAYS,
@@ -20,6 +27,7 @@ import type { CredentialSource, SyncJobSummary } from "./credential-source";
 import { EnableAutoSyncDto } from "./dto/enable-auto-sync.dto";
 import { AutoSyncScheduleDto } from "./dto/auto-sync-schedule.dto";
 import { UpdateAutoSyncScheduleDto } from "./dto/update-auto-sync-schedule.dto";
+import { AttachAutoSyncDto } from "./dto/attach-auto-sync.dto";
 import { canonicalTimeZone, jitterRunAt, nextScheduledRunAt, parseAutoSyncSchedule } from "./auto-sync-schedule";
 import { sha256Hex } from "../oauth/oauth-crypto";
 import { PushService } from "../notifications/push.service";
@@ -32,6 +40,9 @@ const DAY_MS = 86_400_000;
 
 /** The one refusal every failed run gets, so a caller cannot tell which check failed. */
 const runRejected = () => new UnauthorizedException("Auto-sync run rejected");
+
+/** A wrong device key on attach is a 403, not a 401, so the web client does not treat it as an expired session. */
+const attachKeyRejected = () => new ForbiddenException("Auto-sync device key rejected");
 
 /** Deletes a grant and its credential copies, for a device whose subscription was removed or moved to another user. */
 export async function deleteAutoSyncGrant(prisma: PrismaService, grantId: string): Promise<void> {
@@ -413,6 +424,69 @@ export class AutoSyncService {
                 timeZone,
                 scheduledRunAt,
                 dueAt: jitterRunAt(scheduledRunAt, schedule.intervalUnit),
+            },
+            select: GRANT_STATUS_SELECT,
+        });
+
+        return this.buildStatus(userId, updated, now);
+    }
+
+    /**
+     * Re-links a grant to a live device subscription, typically after its device's subscription died and detached the
+     * grant. The device key proves the device. Re-attaching restarts the schedule from now and clears any run in flight.
+     */
+    async attach(userId: string, dto: AttachAutoSyncDto, now: Date = new Date()): Promise<IAutoSyncStatus> {
+        const grant = await this.prisma.autoSyncGrant.findFirst({
+            where: { userId, expiresAt: { gt: now } },
+            select: { ...GRANT_STATUS_SELECT, keyCheckCt: true, keyCheckIv: true, keyCheckAuthTag: true },
+        });
+        if (!grant) {
+            throw new NotFoundException("Auto-sync is not on");
+        }
+
+        const deviceKey = Buffer.from(dto.key, "base64url");
+        if (deviceKey.length !== AUTO_SYNC_KEY_BYTES) throw attachKeyRejected();
+        const grantKey = this.credentialCryptoService.deriveGrantKey(deviceKey, grant.id);
+        const keyCheck = { ciphertext: grant.keyCheckCt, iv: grant.keyCheckIv, authTag: grant.keyCheckAuthTag };
+        if (!this.credentialCryptoService.verifyGrantKeyCheck(keyCheck, grantKey, grant.id)) {
+            throw attachKeyRejected();
+        }
+
+        const subscription = await this.prisma.pushSubscription.findFirst({
+            where: { id: dto.pushSubscriptionId, userId, removedAt: null },
+            select: { id: true },
+        });
+        if (!subscription) {
+            throw new NotFoundException("Push subscription not found");
+        }
+        if (grant.pushSubscriptionId === subscription.id) {
+            return this.buildStatus(userId, grant, now);
+        }
+
+        if (!isAutoSyncIntervalUnit(grant.intervalUnit)) {
+            throw new Error(`Auto-sync grant ${grant.id} has an unknown interval unit`);
+        }
+        const parsed = parseAutoSyncSchedule({
+            intervalUnit: grant.intervalUnit,
+            intervalCount: grant.intervalCount,
+            windowStartMinute: grant.windowStartMinute,
+            windowEndMinute: grant.windowEndMinute,
+            runAtMinute: grant.runAtMinute,
+        });
+        if (parsed.ok === false) {
+            throw new Error(`Auto-sync grant ${grant.id} has an invalid schedule`);
+        }
+
+        const scheduledRunAt = nextScheduledRunAt(parsed.schedule, grant.timeZone, now, null);
+        const updated = await this.prisma.autoSyncGrant.update({
+            where: { id: grant.id },
+            data: {
+                pushSubscriptionId: subscription.id,
+                runTokenHash: null,
+                runTokenExpiresAt: null,
+                missedRuns: 0,
+                scheduledRunAt,
+                dueAt: jitterRunAt(scheduledRunAt, parsed.schedule.intervalUnit),
             },
             select: GRANT_STATUS_SELECT,
         });
