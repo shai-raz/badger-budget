@@ -7,7 +7,7 @@ import {
     ConflictException,
     ForbiddenException,
 } from "@nestjs/common";
-import { JwtService } from "@nestjs/jwt";
+import { JsonWebTokenError, JwtService } from "@nestjs/jwt";
 import { PrismaService } from "../prisma/prisma.service";
 import { AccountsService } from "../accounts/accounts.service";
 import { DemoService } from "../demo/demo.service";
@@ -144,45 +144,57 @@ export class AuthService {
         }
     }
 
+    /**
+     * 401 only when the token is invalid (bad signature, expired, unknown, or already rotated). Any other failure,
+     * such as a database error, propagates as a 500 so the client does not treat it as a rejected session.
+     */
     async refreshTokens(refreshToken: string): Promise<AuthResponse> {
+        let payload: JwtPayload;
         try {
-            // Verify refresh token
-            const payload = this.jwtService.verify(refreshToken, {
+            payload = this.jwtService.verify<JwtPayload>(refreshToken, {
                 secret: process.env.JWT_REFRESH_SECRET,
             });
-
-            // Check if refresh token exists in DB
-            const storedToken = await this.prisma.refreshToken.findFirst({
-                where: {
-                    token: refreshToken,
-                    userId: payload.sub,
-                    expiresAt: { gt: new Date() },
-                },
-            });
-
-            if (!storedToken) {
+        } catch (error) {
+            // TokenExpiredError and NotBeforeError both extend JsonWebTokenError.
+            if (error instanceof JsonWebTokenError) {
                 throw new UnauthorizedException("Invalid refresh token");
             }
+            throw error;
+        }
 
-            // Get user
-            const user = await this.prisma.user.findUnique({
-                where: { id: payload.sub },
-            });
+        // Check if refresh token exists in DB
+        const storedToken = await this.prisma.refreshToken.findFirst({
+            where: {
+                token: refreshToken,
+                userId: payload.sub,
+                expiresAt: { gt: new Date() },
+            },
+        });
 
-            if (!user) {
-                throw new UnauthorizedException("User not found");
-            }
-
-            // Delete old refresh token
-            await this.prisma.refreshToken.delete({
-                where: { id: storedToken.id },
-            });
-
-            // Generate new tokens
-            return this.generateTokens(user.id, user.email);
-        } catch (error) {
+        if (!storedToken) {
             throw new UnauthorizedException("Invalid refresh token");
         }
+
+        // Get user
+        const user = await this.prisma.user.findUnique({
+            where: { id: payload.sub },
+        });
+
+        if (!user) {
+            throw new UnauthorizedException("Invalid refresh token");
+        }
+
+        // Delete old refresh token. A count of 0 means a concurrent refresh already rotated it.
+        const { count } = await this.prisma.refreshToken.deleteMany({
+            where: { id: storedToken.id },
+        });
+
+        if (count === 0) {
+            throw new UnauthorizedException("Invalid refresh token");
+        }
+
+        // Generate new tokens
+        return this.generateTokens(user.id, user.email);
     }
 
     /**
