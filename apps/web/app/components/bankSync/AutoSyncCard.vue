@@ -3,7 +3,7 @@ import { useQueryClient } from "@tanstack/vue-query";
 import { useConfirm } from "primevue/useconfirm";
 import { useToast } from "primevue/usetoast";
 import type { AutoSync } from "~/composables/bankSync/useAutoSync";
-import { autoSyncErrorMessage } from "~/composables/bankSync/useAutoSync";
+import { AUTO_SYNC_ERROR_MESSAGES, AutoSyncError, autoSyncErrorMessage } from "~/composables/bankSync/useAutoSync";
 import { bankSyncKeys, useSyncPasskeysQuery } from "~/composables/bankSync/useBankSync";
 import { useSyncUnlock } from "~/composables/bankSync/useSyncUnlock";
 import { usePushDevice } from "~/composables/notifications/usePushDevice";
@@ -44,6 +44,7 @@ const untilFormat = new Intl.DateTimeFormat("en-US", { month: "short", day: "num
 const status = computed(() => props.autoSync.status.value);
 const holdsGrant = computed(() => props.autoSync.holdsGrant.value);
 const loading = computed(() => props.autoSync.loading.value);
+const paused = computed(() => props.autoSync.paused.value);
 
 const schedule = computed(() => (status.value ? scheduleFromStatus(status.value) : null));
 const intervalText = computed(() =>
@@ -58,6 +59,7 @@ const nextSyncText = computed(() =>
     nextRun.value ? `Next sync ${syncDayLabel(nextRun.value)} at ${nextTime.value}` : "",
 );
 const untilText = computed(() => (status.value ? untilFormat.format(new Date(status.value.expiresAt)) : ""));
+const scheduleSubText = computed(() => (paused.value ? "Paused until you fix it" : nextSyncText.value));
 
 // Only the other device's card reports this: the server marks the device holding the grant as unreachable.
 const unreachableSince = computed(() => {
@@ -169,6 +171,34 @@ async function keepOnWithPasskey() {
     }
 }
 
+// Fix auto-sync: re-attaches this device's grant with the stored key. A push-denied failure shows the Blocked copy.
+const fixing = ref(false);
+const fixBlocked = ref(false);
+const blockedMessage = AUTO_SYNC_ERROR_MESSAGES["push-denied"];
+
+async function fixAutoSync() {
+    if (fixing.value) return;
+    fixing.value = true;
+    fixBlocked.value = false;
+    try {
+        await props.autoSync.attach();
+        toast.add({ severity: "success", summary: "Auto-sync is fixed", life: 3000 });
+    } catch (error: unknown) {
+        if (error instanceof AutoSyncError && error.reason === "push-denied") {
+            fixBlocked.value = true;
+        } else {
+            toast.add({
+                severity: "error",
+                summary: "Error",
+                detail: autoSyncErrorMessage(error, "Couldn't fix auto-sync"),
+                life: 5000,
+            });
+        }
+    } finally {
+        fixing.value = false;
+    }
+}
+
 async function keepOn() {
     if (keepingOn.value) return;
     keepingOn.value = true;
@@ -213,6 +243,11 @@ async function submitKeepPin() {
                 size="small"
                 :disabled="needsHomeScreen"
                 @click="openEnable"
+            />
+            <SharedStatusTag
+                v-else-if="paused && !loading && !error"
+                value="Paused"
+                tone="warn"
             />
             <p
                 v-else-if="status && holdsGrant && daysLeft === null && !loading && !error"
@@ -279,7 +314,26 @@ async function submitKeepPin() {
                 </div>
 
                 <div
-                    v-if="daysLeft !== null"
+                    v-if="paused"
+                    class="flex flex-wrap items-center justify-between gap-3"
+                >
+                    <p class="min-w-0 flex-1 text-sm">
+                        {{ fixBlocked ? blockedMessage : "This device lost its connection to auto-sync." }}
+                    </p>
+                    <Button
+                        :label="fixBlocked ? 'Try again' : 'Fix auto-sync'"
+                        severity="secondary"
+                        outlined
+                        size="small"
+                        class="shrink-0"
+                        :loading="fixing"
+                        :disabled="fixing"
+                        @click="fixAutoSync"
+                    />
+                </div>
+
+                <div
+                    v-if="daysLeft !== null && !paused"
                     class="flex flex-wrap items-center justify-between gap-3"
                 >
                     <div class="flex flex-wrap items-center gap-2 text-sm">
@@ -317,7 +371,7 @@ async function submitKeepPin() {
                 </span>
                 <span class="flex min-w-0 flex-1 flex-col">
                     <span class="truncate text-sm font-semibold">{{ scheduleText }}</span>
-                    <span class="truncate text-xs text-muted-color">{{ nextSyncText }}</span>
+                    <span class="truncate text-xs text-muted-color">{{ scheduleSubText }}</span>
                 </span>
                 <i
                     class="pi pi-chevron-right shrink-0 text-muted-color"
