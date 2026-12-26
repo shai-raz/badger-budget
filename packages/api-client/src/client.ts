@@ -204,13 +204,22 @@ export class ApiClient {
                         return this.client(originalRequest);
                     } catch (refreshError) {
                         // Settle every queued request with the refresh error, never leave one pending
-                        const queued = this.refreshQueue;
-                        this.refreshQueue = [];
-                        queued.forEach((entry) => entry.reject(refreshError));
+                        const rejectQueued = () => {
+                            const queued = this.refreshQueue;
+                            this.refreshQueue = [];
+                            queued.forEach((entry) => entry.reject(refreshError));
+                        };
+                        rejectQueued();
 
                         // Only a real rejection ends the session. A timeout, network or 5xx keeps the tokens.
                         if (isRefreshRejection(refreshError)) {
-                            await this.config.clearTokens?.();
+                            try {
+                                await this.config.clearTokens?.();
+                            } finally {
+                                // clearTokens awaits (IndexedDB on web) while isRefreshing is still set, so requests
+                                // that 401 meanwhile queue here; settle them too.
+                                rejectQueued();
+                            }
                             this.config.onAuthRequired?.();
                         }
                         return Promise.reject(refreshError);

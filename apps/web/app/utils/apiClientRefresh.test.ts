@@ -147,6 +147,26 @@ describe("api client refresh failures", () => {
         expect(config.setTokens).toHaveBeenCalledWith("new-access", "new-refresh");
         expect(config.clearTokens).not.toHaveBeenCalled();
     });
+
+    it("settles a request that 401s while clearTokens is still awaited", async () => {
+        const hold = gate();
+        const adapter = vi.fn(async (config: FakeConfig) => respond(config, 401, {}));
+        const { api, config } = createApi(adapter, { clearTokens: vi.fn(() => hold.wait) });
+
+        const first = api.getMe().catch((err: unknown) => err);
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(config.clearTokens).toHaveBeenCalledTimes(1);
+
+        // Arrives while clearTokens is held: it queues behind the failed refresh.
+        const second = api.getAccount("acc-1").catch((err: unknown) => err);
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        hold.open();
+
+        expect(await first).toMatchObject({ response: { status: 401 } });
+        expect(await second).toMatchObject({ response: { status: 401 } });
+        expect(refreshCalls(adapter)).toHaveLength(1);
+        expect(config.onAuthRequired).toHaveBeenCalledTimes(1);
+    });
 });
 
 // Fake cross-tab lock: runs callers one at a time, in arrival order (the same contract as navigator.locks).
