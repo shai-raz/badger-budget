@@ -93,7 +93,7 @@ const menu = ref<{ toggle: (event: Event) => void } | null>(null);
                     >
                         <!-- The spinner fills the dot's box, so the header keeps its size while an upgrade runs. -->
                         <i
-                            v-if="phase === 'upgrading'"
+                            v-if="phase === 'upgrading' || phase === 'downloading'"
                             class="pi pi-spin pi-spinner text-[0.625rem] text-primary"
                         />
                         <span

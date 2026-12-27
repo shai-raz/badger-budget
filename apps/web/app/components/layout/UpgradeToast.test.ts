@@ -17,7 +17,9 @@ describe("UpgradeToast announcement timing", () => {
 
     it("announces the current phase once the component is mounted", () => {
         expect(script).toMatch(/watch\(phase, announce\);/);
-        expect(script).toMatch(/onMounted\(\(\) => announce\(phase\.value, null\)\);/);
+        expect(script).toMatch(
+            /onMounted\(\(\) => \{\n\s*if \(serverPhase\.value === "done"\) announceDone\(\);\n\s*announce\(phase\.value, null\);\n\s*\}\);/,
+        );
     });
 
     it("mounts the Toast it announces into", () => {

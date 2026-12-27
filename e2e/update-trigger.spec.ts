@@ -41,17 +41,32 @@ const systemInfo = (upgradeAvailable: boolean) => ({
 
 /**
  * Stubs the update endpoints: the demo user is not an admin, so the real ones would not answer. Returns the number of
- * POST /system/upgrade calls the stub has answered.
+ * POST /system/upgrade calls the stub has answered, and of GET /system/info calls it has answered.
  */
-async function stubUpdateApi(page: Page, upgradeAvailable: boolean): Promise<{ upgradeCalls: () => number }> {
+async function stubUpdateApi(
+    page: Page,
+    upgradeAvailable: boolean,
+): Promise<{ upgradeCalls: () => number; infoAnswers: () => number }> {
     let calls = 0;
-    await page.route("**/api/v1/system/info", (route) => route.fulfill({ json: systemInfo(upgradeAvailable) }));
+    let answers = 0;
+    await page.route("**/api/v1/system/info", async (route) => {
+        await route.fulfill({ json: systemInfo(upgradeAvailable) });
+        answers += 1;
+    });
     await page.route("**/api/v1/system/upgrade", async (route) => {
         if (route.request().method() !== "POST") return route.fallback();
         calls += 1;
         await route.fulfill({ status: 202, json: { targetVersion: LATEST_VERSION } });
     });
-    return { upgradeCalls: () => calls };
+    return { upgradeCalls: () => calls, infoAnswers: () => answers };
+}
+
+/**
+ * Waits until the trigger has looked at the server: it refetches system info once the param is gone, and that answer
+ * decides whether an upgrade starts. In a fresh browser that refetch is the only system info call.
+ */
+async function waitForTriggerRefetch(api: { infoAnswers: () => number }): Promise<void> {
+    await expect.poll(() => api.infoAnswers()).toBeGreaterThanOrEqual(1);
 }
 
 /** Signs in as the demo user and opens `path`, with no upgrade left in this browser from an earlier load. */
@@ -83,7 +98,7 @@ test("?update=open opens the update dialog and starts no upgrade", async ({ page
 
     await expect(page).not.toHaveURL(/update=/);
     await expect(page.getByRole("dialog")).toContainText("Update available");
-    await page.waitForLoadState("networkidle");
+    await waitForTriggerRefetch(api);
     expect(api.upgradeCalls()).toBe(0);
 });
 
@@ -92,7 +107,7 @@ test("?update=upgrade starts nothing when the server cannot upgrade, and still d
     await openSignedIn(page, "/?update=upgrade");
 
     await expect(page).not.toHaveURL(/update=/);
-    await page.waitForLoadState("networkidle");
+    await waitForTriggerRefetch(api);
     expect(api.upgradeCalls()).toBe(0);
 });
 
