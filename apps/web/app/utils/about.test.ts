@@ -73,6 +73,10 @@ describe("aboutStatus", () => {
         expect(aboutStatus(baseInfo, "upgrading", null, now).headline).toBe("Upgrading…");
     });
 
+    it("names the running version, not the newest release, for a download with no target", () => {
+        expect(aboutStatus(available, "downloading", null, now).headline).toBe("Downloading 0.3.1…");
+    });
+
     it("says checks are off when the instance opted out", () => {
         expect(aboutStatus({ ...baseInfo, updateCheckEnabled: false, checkedAt }, null, null, now)).toEqual({
             kind: "checks-off",

@@ -22,6 +22,7 @@ const STATUS_ICON: Record<AboutStatusKind, string> = {
     update: "pi pi-arrow-circle-up text-sky-600 dark:text-sky-400",
     "update-upgradeable": "pi pi-arrow-circle-up text-sky-600 dark:text-sky-400",
     upgrading: "pi pi-spin pi-spinner",
+    downloading: "pi pi-spin pi-spinner",
     "checks-off": "pi pi-ban text-muted-color",
     "dev-build": "pi pi-code text-muted-color",
     "not-checked": "pi pi-info-circle text-muted-color",

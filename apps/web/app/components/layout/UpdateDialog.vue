@@ -14,7 +14,7 @@ const toast = useToast();
 const { open, closeDialog, confirming, confirmOnly } = useUpdateDialog();
 const { info, dismiss } = useUpdateNotice();
 const checkMutation = useCheckForUpdates();
-const { pending, phase, actionState, startUpgrade, triggerPending } = useUpgrade();
+const { phase, targetVersion, actionState, startUpgrade, triggerPending } = useUpgrade();
 
 // Set by "Upgrade now" (shared through useUpdateDialog); the confirm step replaces the body until the user
 // confirms or cancels.
@@ -38,9 +38,13 @@ const header = computed(() => {
 });
 
 const upgradingCopy = computed(() => {
-    const target = pending.value?.targetVersion;
-    const subject = target ? `Upgrading to v${target}.` : "Upgrading.";
+    const subject = targetVersion.value ? `Upgrading to v${targetVersion.value}.` : "Upgrading.";
     return `${subject} Keep working; you'll get a notice when it's ready.`;
+});
+
+const downloadingCopy = computed(() => {
+    const subject = targetVersion.value ? `Downloading v${targetVersion.value}.` : "Downloading the new version.";
+    return `${subject} Keep working; Reload appears here when it's ready.`;
 });
 
 const dismissAndClose = () => {
@@ -122,6 +126,13 @@ const handleUpgrade = async () => {
                 {{ upToDateLabel }}
             </p>
             <p v-else>You're running version {{ info.version }}. Version {{ info.latest }} is available.</p>
+            <p
+                v-if="phase === 'downloading'"
+                role="status"
+                class="text-sm text-muted-color"
+            >
+                {{ downloadingCopy }}
+            </p>
             <p
                 v-if="phase === 'stalled'"
                 class="text-sm text-amber-600 dark:text-amber-500"

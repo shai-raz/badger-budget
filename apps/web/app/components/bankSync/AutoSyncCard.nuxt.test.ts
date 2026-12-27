@@ -56,12 +56,26 @@ const status = (overrides: Partial<IAutoSyncStatus> = {}): IAutoSyncStatus =>
         ...overrides,
     }) as IAutoSyncStatus;
 
-function fakeAutoSync(current: IAutoSyncStatus | null, holdsGrant: boolean): AutoSync {
+function fakeAutoSync(
+    current: IAutoSyncStatus | null,
+    holdsGrant: boolean,
+    options: { paused?: boolean; attach?: () => Promise<IAutoSyncStatus> } = {},
+): AutoSync {
+    // A successful default attach clears the pause, as the real composable does.
+    const pausedState = ref(options.paused ?? false);
     return {
         status: ref(current),
         loading: ref(false),
         holdsGrant: computed(() => holdsGrant),
+        paused: computed(() => pausedState.value),
         refresh: vi.fn(),
+        attach: vi.fn(
+            options.attach ??
+                (async () => {
+                    pausedState.value = false;
+                    return current as IAutoSyncStatus;
+                }),
+        ),
         enable: vi.fn(async () => current as IAutoSyncStatus),
         updateSchedule: vi.fn(async () => current as IAutoSyncStatus),
         disable: vi.fn(async () => {}),
@@ -377,6 +391,156 @@ describe("AutoSyncCard expiring grant", () => {
         lastButtonWith("Keep on")!.click();
 
         await vi.waitFor(() => expect(bodyText()).toContain(AUTO_SYNC_ERROR_MESSAGES["push-denied"]));
+        wrapper.unmount();
+    });
+});
+
+describe("AutoSyncCard paused", () => {
+    it("shows Paused with the lost-connection copy and Fix auto-sync, and keeps the switch", async () => {
+        const wrapper = await mountSuspended(AutoSyncCard, {
+            props: { autoSync: fakeAutoSync(status(), true, { paused: true }) },
+        });
+        const copy = text(wrapper);
+        expect(copy).toContain("Paused");
+        expect(copy).toContain("This device lost its connection to auto-sync.");
+        expect(copy).toContain("Paused until you fix it");
+        expect(copy).not.toContain("Next sync");
+        expect(copy).not.toContain("Keep on");
+        expect(copy).not.toContain("On until");
+        expect(buttonIn(wrapper, "Fix auto-sync")).toBeDefined();
+        expect(buttonIn(wrapper, "Keep on")).toBeUndefined();
+        expect(wrapper.find('[role="switch"]').exists()).toBe(true);
+        expect(wrapper.find('button[aria-label="Change schedule"]').exists()).toBe(true);
+        wrapper.unmount();
+    });
+
+    it("shows the paused tag beside an expiring grant and hides its Keep on row", async () => {
+        const wrapper = await mountSuspended(AutoSyncCard, {
+            props: {
+                autoSync: fakeAutoSync(status({ expiresAt: daysFromNow(2) }), true, { paused: true }),
+            },
+        });
+        expect(text(wrapper)).toContain("Paused");
+        expect(text(wrapper)).not.toContain("days left");
+        expect(buttonIn(wrapper, "Keep on")).toBeUndefined();
+        wrapper.unmount();
+    });
+
+    it("never shows Paused while the repair is still running for the card", async () => {
+        // The composable reports paused false during the card's wait, so the card must not show it.
+        const wrapper = await mountSuspended(AutoSyncCard, {
+            props: { autoSync: fakeAutoSync(status(), true, { paused: false }) },
+        });
+        expect(text(wrapper)).not.toContain("Paused");
+        expect(text(wrapper)).not.toContain("lost its connection");
+        expect(buttonIn(wrapper, "Fix auto-sync")).toBeUndefined();
+        expect(text(wrapper)).toContain("Next sync");
+        wrapper.unmount();
+    });
+
+    it("keeps the device without the key on its plain On card", async () => {
+        const wrapper = await mountSuspended(AutoSyncCard, {
+            props: { autoSync: fakeAutoSync(status({ deviceLabel: "Safari on iPhone" }), false, { paused: false }) },
+        });
+        expect(text(wrapper)).toContain("On, from Safari on iPhone");
+        expect(text(wrapper)).not.toContain("Paused");
+        expect(buttonIn(wrapper, "Fix auto-sync")).toBeUndefined();
+        wrapper.unmount();
+    });
+
+    it("shows Fixing on the button while the attach runs, and calls attach on tap", async () => {
+        let finish: () => void = () => {};
+        const autoSync = fakeAutoSync(status(), true, {
+            paused: true,
+            attach: () =>
+                new Promise<IAutoSyncStatus>((resolve) => {
+                    finish = () => resolve(status());
+                }),
+        });
+        const wrapper = await mountSuspended(AutoSyncCard, { props: { autoSync } });
+        buttonIn(wrapper, "Fix auto-sync")!.trigger("click");
+        await nextTick();
+        expect(autoSync.attach).toHaveBeenCalledTimes(1);
+        const fixing = buttonIn(wrapper, "Fix auto-sync")!;
+        expect(fixing.attributes("disabled")).toBeDefined();
+        expect(fixing.classes()).toContain("p-button-loading");
+        // A second tap while the attach runs does nothing.
+        fixing.trigger("click");
+        expect(autoSync.attach).toHaveBeenCalledTimes(1);
+
+        finish();
+        await flushPromises();
+        wrapper.unmount();
+    });
+
+    it("toasts and shows the normal card when the fix succeeds", async () => {
+        const autoSync = fakeAutoSync(status({ expiresAt: daysFromNow(2) }), true, { paused: true });
+        const wrapper = await mountSuspended(AutoSyncCard, { props: { autoSync } });
+        buttonIn(wrapper, "Fix auto-sync")!.trigger("click");
+        await flushPromises();
+
+        expect(toastAdd).toHaveBeenCalledWith(
+            expect.objectContaining({ severity: "success", summary: "Auto-sync is fixed" }),
+        );
+        const copy = text(wrapper);
+        expect(copy).not.toContain("Paused");
+        expect(copy).not.toContain("lost its connection");
+        expect(copy).toContain("Sync automatically");
+        expect(copy).toContain("Next sync");
+        expect(buttonIn(wrapper, "Fix auto-sync")).toBeUndefined();
+        expect(buttonIn(wrapper, "Keep on")).toBeDefined();
+        wrapper.unmount();
+    });
+
+    it("shows the Blocked copy with Try again when notifications are denied", async () => {
+        const autoSync = fakeAutoSync(status(), true, {
+            paused: true,
+            attach: async () => {
+                throw new AutoSyncError("push-denied");
+            },
+        });
+        const wrapper = await mountSuspended(AutoSyncCard, { props: { autoSync } });
+        buttonIn(wrapper, "Fix auto-sync")!.trigger("click");
+        await flushPromises();
+
+        const copy = text(wrapper);
+        expect(copy).toContain(AUTO_SYNC_ERROR_MESSAGES["push-denied"]);
+        expect(copy).toContain("Paused");
+        expect(copy).not.toContain("lost its connection");
+        expect(buttonIn(wrapper, "Try again")).toBeDefined();
+        expect(buttonIn(wrapper, "Fix auto-sync")).toBeUndefined();
+        expect(toastAdd).not.toHaveBeenCalled();
+        wrapper.unmount();
+    });
+
+    it("toasts the error and stays broken for any other failure", async () => {
+        const autoSync = fakeAutoSync(status(), true, {
+            paused: true,
+            attach: async () => {
+                throw new AutoSyncError("push-failed");
+            },
+        });
+        const wrapper = await mountSuspended(AutoSyncCard, { props: { autoSync } });
+        buttonIn(wrapper, "Fix auto-sync")!.trigger("click");
+        await flushPromises();
+
+        expect(toastAdd).toHaveBeenCalledWith(
+            expect.objectContaining({ severity: "error", detail: AUTO_SYNC_ERROR_MESSAGES["push-failed"] }),
+        );
+        expect(text(wrapper)).toContain("This device lost its connection to auto-sync.");
+        expect(buttonIn(wrapper, "Fix auto-sync")).toBeDefined();
+        expect(buttonIn(wrapper, "Try again")).toBeUndefined();
+        wrapper.unmount();
+    });
+
+    it("lets the switch turn auto-sync off while paused", async () => {
+        const autoSync = fakeAutoSync(status(), true, { paused: true });
+        const wrapper = await mountSuspended(AutoSyncCard, { props: { autoSync } });
+        wrapper.get('[role="switch"]').trigger("change");
+        expect(confirmRequire).toHaveBeenCalledTimes(1);
+        const options = confirmRequire.mock.calls[0]?.[0] as { accept: () => Promise<void> };
+        await options.accept();
+        expect(autoSync.disable).toHaveBeenCalledTimes(1);
         wrapper.unmount();
     });
 });

@@ -36,6 +36,7 @@ import type {
     IAutoSyncState,
     IAutoSyncStatus,
     IEnableAutoSync,
+    IAttachAutoSync,
     IUpdateAutoSyncSchedule,
     SpendingReport,
     MonthlySpending,
@@ -95,13 +96,25 @@ export interface ApiClientConfig {
     getRefreshToken?: () => Promise<string | null>;
     setTokens?: (accessToken: string, refreshToken: string) => Promise<void>;
     clearTokens?: () => Promise<void>;
+    // Runs a token refresh under a cross-tab lock (e.g. navigator.locks). Without it, refreshes are only single-flight per client.
+    withRefreshLock?: <T>(fn: () => Promise<T>) => Promise<T>;
+}
+
+// The refresh token is definitively unusable (none stored, or /auth/refresh answered 401). Anything else is transient.
+class RefreshRejectedError extends Error {}
+
+function isRefreshRejection(error: unknown): boolean {
+    return (
+        error instanceof RefreshRejectedError ||
+        (error as { response?: { status?: number } } | null)?.response?.status === 401
+    );
 }
 
 export class ApiClient {
     private client: AxiosInstance;
     private config: ApiClientConfig;
     private isRefreshing = false;
-    private refreshQueue: Array<(token: string) => void> = [];
+    private refreshQueue: Array<{ resolve: (token: string) => void; reject: (error: unknown) => void }> = [];
 
     constructor(config: ApiClientConfig) {
         this.config = config;
@@ -158,13 +171,16 @@ export class ApiClient {
                 // If 401 and we haven't retried yet, try to refresh token
                 if (error.response?.status === 401 && !originalRequest._retry && !isRefreshExcluded && !isWrongPin) {
                     if (this.isRefreshing) {
-                        // Wait for refresh to complete
-                        return new Promise((resolve) => {
-                            this.refreshQueue.push((token: string) => {
-                                if (originalRequest.headers) {
-                                    originalRequest.headers.Authorization = `Bearer ${token}`;
-                                }
-                                resolve(this.client(originalRequest));
+                        // Wait for refresh to complete; a failed refresh rejects this request too
+                        return new Promise((resolve, reject) => {
+                            this.refreshQueue.push({
+                                resolve: (token: string) => {
+                                    if (originalRequest.headers) {
+                                        originalRequest.headers.Authorization = `Bearer ${token}`;
+                                    }
+                                    resolve(this.client(originalRequest));
+                                },
+                                reject,
                             });
                         });
                     }
@@ -173,16 +189,7 @@ export class ApiClient {
                     this.isRefreshing = true;
 
                     try {
-                        const refreshToken = await this.config.getRefreshToken?.();
-                        if (!refreshToken) {
-                            throw new Error("No refresh token available");
-                        }
-
-                        const response = await this.client.post("/auth/refresh", { refreshToken });
-                        const { accessToken, refreshToken: newRefreshToken } = response.data;
-
-                        // Save new tokens
-                        await this.config.setTokens?.(accessToken, newRefreshToken);
+                        const accessToken = await this.refreshSession();
 
                         // Update header for original request
                         if (originalRequest.headers) {
@@ -190,15 +197,31 @@ export class ApiClient {
                         }
 
                         // Retry all queued requests
-                        this.refreshQueue.forEach((callback) => callback(accessToken));
+                        const queued = this.refreshQueue;
                         this.refreshQueue = [];
+                        queued.forEach((entry) => entry.resolve(accessToken));
 
                         return this.client(originalRequest);
                     } catch (refreshError) {
-                        // Refresh failed - clear tokens and notify
-                        await this.config.clearTokens?.();
-                        this.config.onAuthRequired?.();
-                        this.refreshQueue = [];
+                        // Settle every queued request with the refresh error, never leave one pending
+                        const rejectQueued = () => {
+                            const queued = this.refreshQueue;
+                            this.refreshQueue = [];
+                            queued.forEach((entry) => entry.reject(refreshError));
+                        };
+                        rejectQueued();
+
+                        // Only a real rejection ends the session. A timeout, network or 5xx keeps the tokens.
+                        if (isRefreshRejection(refreshError)) {
+                            try {
+                                await this.config.clearTokens?.();
+                            } finally {
+                                // clearTokens awaits (IndexedDB on web) while isRefreshing is still set, so requests
+                                // that 401 meanwhile queue here; settle them too.
+                                rejectQueued();
+                            }
+                            this.config.onAuthRequired?.();
+                        }
                         return Promise.reject(refreshError);
                     } finally {
                         this.isRefreshing = false;
@@ -208,6 +231,35 @@ export class ApiClient {
                 return Promise.reject(error);
             },
         );
+    }
+
+    // Returns a fresh access token. Under withRefreshLock, a refresh token that changed while waiting means another
+    // tab already rotated it, so its stored access token is used instead of spending the new refresh token again.
+    private async refreshSession(): Promise<string> {
+        const startedWith = await this.config.getRefreshToken?.();
+        if (!startedWith) {
+            throw new RefreshRejectedError("No refresh token available");
+        }
+
+        const run = async (): Promise<string> => {
+            const refreshToken = await this.config.getRefreshToken?.();
+            if (!refreshToken) {
+                throw new RefreshRejectedError("No refresh token available");
+            }
+            if (refreshToken !== startedWith) {
+                const rotatedAccessToken = await this.config.getAccessToken?.();
+                if (rotatedAccessToken) {
+                    return rotatedAccessToken;
+                }
+            }
+
+            const response = await this.client.post("/auth/refresh", { refreshToken });
+            const { accessToken, refreshToken: newRefreshToken } = response.data;
+            await this.config.setTokens?.(accessToken, newRefreshToken);
+            return accessToken;
+        };
+
+        return this.config.withRefreshLock ? this.config.withRefreshLock(run) : run();
     }
 
     // Public instance config (no auth)
@@ -973,6 +1025,11 @@ export class ApiClient {
 
     async enableAutoSync(body: IEnableAutoSync): Promise<IAutoSyncStatus> {
         const response = await this.client.post<IAutoSyncStatus>("/bank-sync/auto-sync", body);
+        return response.data;
+    }
+
+    async attachAutoSync(body: IAttachAutoSync): Promise<IAutoSyncStatus> {
+        const response = await this.client.post<IAutoSyncStatus>("/bank-sync/auto-sync/attach", body);
         return response.data;
     }
 

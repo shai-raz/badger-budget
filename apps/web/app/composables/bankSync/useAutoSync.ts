@@ -1,14 +1,15 @@
-import { computed, ref, type ComputedRef } from "vue";
+import { computed, ref, watch, type ComputedRef } from "vue";
 import { AUTO_SYNC_KEY_BYTES, type AutoSyncDurationDays, type AutoSyncSchedule } from "@badger/shared-data";
 import type { IAutoSyncStatus, IEnableAutoSync, IUpdateAutoSyncSchedule } from "@badger/types";
 import { useApiClient } from "../useApiClient";
 import { usePushDevice } from "../notifications/usePushDevice";
+import { useAutoSyncRepair } from "./useAutoSyncRepair";
 import { toBase64Url } from "../../utils/base64url";
 import { describeDevice } from "../../utils/deviceLabel";
 import { getApiErrorMessage } from "../../utils/apiError";
 import { clearAutoSyncKey, loadAutoSyncKey, saveAutoSyncKey } from "../../utils/push/autoSyncKeyStore";
 
-export type AutoSyncErrorReason = "push-denied" | "push-unavailable" | "push-failed";
+export type AutoSyncErrorReason = "push-denied" | "push-unavailable" | "push-failed" | "key-missing";
 
 /** This device could not get a push subscription, so auto-sync cannot be turned on. */
 export class AutoSyncError extends Error {
@@ -27,6 +28,7 @@ export const AUTO_SYNC_ERROR_MESSAGES: Record<AutoSyncErrorReason, string> = {
     "push-denied": "Auto-sync needs notifications. Allow them for Badger, then try again.",
     "push-unavailable": "This device can't receive notifications, so auto-sync can't run here.",
     "push-failed": "Couldn't set up notifications on this device. Try again.",
+    "key-missing": "This device no longer has the auto-sync key. Turn auto-sync on again.",
 };
 
 /** Copy for an auto-sync failure: the reason's copy, else the server's message, else `fallback`. */
@@ -89,6 +91,16 @@ export function useAutoSync() {
     const holdsGrant: ComputedRef<boolean> = computed(
         () => status.value !== null && keyGrantId.value === status.value.id,
     );
+    const repair = useAutoSyncRepair();
+    /**
+     * This device holds the grant's key, but the grant is not on this browser's push subscription, and the repair is
+     * not still running for the card.
+     */
+    const paused: ComputedRef<boolean> = computed(() => {
+        if (!holdsGrant.value || !status.value || repair.runningForCard.value) return false;
+        const attached = status.value.pushSubscriptionId;
+        return attached === null || attached !== repair.subscriptionId.value;
+    });
 
     /**
      * Must be the first await in a tap handler: push permission needs user activation. Callers that also unlock a
@@ -142,6 +154,7 @@ export function useAutoSync() {
             pushSubscriptionId,
             durationDays: input.durationDays,
         });
+        repair.recordSubscription(pushSubscriptionId);
         try {
             await saveAutoSyncKey({
                 grantId: result.id,
@@ -173,6 +186,26 @@ export function useAutoSync() {
         keyGrantId.value = null;
     }
 
+    /**
+     * The Fix tap: re-links this device's grant to its push subscription, with the stored key and no PIN. The push
+     * subscription is taken first, since its permission prompt needs the tap.
+     */
+    async function attach(): Promise<IAutoSyncStatus> {
+        const pushSubscriptionId = await ensurePushSubscriptionId();
+        const record = await loadAutoSyncKey();
+        if (!record) throw new AutoSyncError("key-missing");
+        const result = await apiClient.attachAutoSync({ key: record.key, pushSubscriptionId });
+        repair.recordSubscription(pushSubscriptionId);
+        status.value = result;
+        await refresh({ quiet: true }).catch(() => undefined);
+        return result;
+    }
+
+    // A repair that attaches in the background (after the card stopped waiting) updates this instance's status too.
+    watch(repair.fixedCount, () => {
+        refresh({ quiet: true }).catch(() => undefined);
+    });
+
     /** Silent renewal: a new grant with the current schedule and duration. Needs the PIN again. */
     async function renew(pin: string): Promise<IAutoSyncStatus> {
         const current = status.value;
@@ -180,7 +213,19 @@ export function useAutoSync() {
         return enable({ pin, schedule: scheduleOf(current), durationDays: current.durationDays });
     }
 
-    return { status, loading, holdsGrant, ensurePushSubscriptionId, refresh, enable, updateSchedule, disable, renew };
+    return {
+        status,
+        loading,
+        holdsGrant,
+        paused,
+        ensurePushSubscriptionId,
+        refresh,
+        enable,
+        attach,
+        updateSchedule,
+        disable,
+        renew,
+    };
 }
 
 /** The shape of `useAutoSync()`, passed down from the page so every auto-sync component shares one status. */

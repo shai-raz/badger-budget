@@ -8,11 +8,11 @@ import { updateNavItem } from "~/utils/upgradeTracking";
 export const useUpdateNavItem = () => {
     const { visible } = useUpdateNotice();
     const { openDialog } = useUpdateDialog();
-    const { pending, phase, reloadNow } = useUpgrade();
+    const { phase, targetVersion, reloadNow } = useUpgrade();
 
-    const item = computed(() => updateNavItem(visible.value, phase.value, pending.value?.targetVersion ?? null));
+    const item = computed(() => updateNavItem(visible.value, phase.value, targetVersion.value));
 
-    // Ready loads the new build straight away, the user's decision; every other state opens UpdateDialog.
+    // Ready reloads straight away, the user's decision; every other state opens UpdateDialog.
     const activate = () => {
         if (item.value.action === "reload") void reloadNow();
         else openDialog();

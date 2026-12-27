@@ -22,3 +22,14 @@ export async function signInAsDemo(page: Page): Promise<void> {
         { access: tokens.accessToken, refresh: tokens.refreshToken },
     );
 }
+
+/**
+ * Records that the signed-in user has seen What's New for the running build. The dialog opens over the page for unseen
+ * releases and would cover the toasts the specs click; closing it does the same.
+ */
+export async function markWhatsNewSeen(page: Page): Promise<void> {
+    await page.evaluate(async () => {
+        const token = localStorage.getItem("access_token");
+        await fetch("/api/v1/system/changelog/seen", { method: "POST", headers: { authorization: `Bearer ${token}` } });
+    });
+}
