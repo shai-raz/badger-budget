@@ -1,6 +1,40 @@
 {
     "releases": [
         {
+            "version": "0.23.0",
+            "date": "2026-12-27",
+            "items": [
+                {
+                    "type": "feat",
+                    "scope": "api",
+                    "breaking": false,
+                    "subject": "keep auto-sync grants when their device's push subscription dies",
+                    "pr": 175
+                },
+                {
+                    "type": "feat",
+                    "scope": "web",
+                    "breaking": false,
+                    "subject": "repair auto-sync on app start and show a paused card",
+                    "pr": 176
+                },
+                {
+                    "type": "fix",
+                    "scope": "auth",
+                    "breaking": false,
+                    "subject": "keep the session when a token refresh fails for a transient reason",
+                    "pr": 177
+                },
+                {
+                    "type": "feat",
+                    "scope": "web",
+                    "breaking": false,
+                    "subject": "download new versions in the background and switch on reload",
+                    "pr": 178
+                }
+            ]
+        },
+        {
             "version": "0.22.0",
             "date": "2026-12-24",
             "items": [
