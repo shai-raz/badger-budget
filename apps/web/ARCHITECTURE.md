@@ -55,7 +55,7 @@ Visual rules are in [DESIGN.md](DESIGN.md#dialogs-and-forms).
 
 ## In-app upgrade
 
-- The worker is prompt-mode (`registerType: "prompt"`, no `skipWaiting`). `plugins/sw-update.client.ts` is the only registrar and reloader: it reloads once on `controllerchange`, only if a worker was active at load. Never unregister the worker.
+- The worker is prompt-mode (`registerType: "prompt"`, no `skipWaiting`). `plugins/sw-update.client.ts` is the only registrar and reloader: it reloads once on `controllerchange`, skipping only the claim of a first install. Never unregister the worker.
 - `sw/sw-push.ts` skips waiting only when the `UPDATE_FLOW_MARKER` cache exists (`utils/swUpdate.ts`). Never delete or rename it; older installs need it.
 - Display phase = server phase + worker state (`displayPhase()`). `failed` never offers Reload; retries back off.
 - Reload is `reloadNow` (`utils/reloadNow.ts`), never called from polling.

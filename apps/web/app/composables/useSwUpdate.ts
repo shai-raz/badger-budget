@@ -27,6 +27,7 @@ const liveContext = ref<UpdateCheckContext>({ serverLive: false, liveAt: null, p
 
 let registration: ServiceWorkerRegistration | null = null;
 let hadActiveAtLoad = false;
+let controllerChangeSeen = false;
 let reloading = false;
 let interacted = false;
 let trackingInteraction = false;
@@ -70,9 +71,14 @@ export function attachRegistration(reg: ServiceWorkerRegistration): void {
     registration = reg;
 }
 
-/** Reloads on a controller change, at most once, and only when a worker was active at load (AC7). */
+/**
+ * Reloads on a controller change, at most once. A page that opened with no worker gets exactly one change from its
+ * first install's claim, which is skipped (AC7); any later change is a swap under this page and reloads.
+ */
 export function handleControllerChange(reload: () => void): void {
-    if (!shouldReloadOnControllerChange(hadActiveAtLoad, reloading)) return;
+    const swap = hadActiveAtLoad || controllerChangeSeen;
+    controllerChangeSeen = true;
+    if (!shouldReloadOnControllerChange(swap, reloading)) return;
     reloading = true;
     reload();
 }
