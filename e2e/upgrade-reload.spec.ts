@@ -246,6 +246,29 @@ test.describe.serial("update flow across real builds", () => {
         expectRegistrationKept(registrations, id);
     });
 
+    test("AC6: a download that finishes on a page the user has touched shows the toast and waits for Reload", async ({
+        page,
+        context,
+    }) => {
+        serveBuild("a");
+        const { registrations, id } = await openInstalled(page);
+
+        const hold = await holdAppRequests(context);
+        serveBuild("b");
+        await page.reload();
+        await startDownloadWhileUsing(page);
+        hold.release();
+
+        await expect(readyToast(page)).toBeVisible({ timeout: 60_000 });
+        // The user has used the page, so nothing switches under them while the toast is up.
+        await page.waitForTimeout(3_000);
+        expect(await pageBuildId(page)).toBe(buildIdOf("a"));
+
+        await toastReload(page).click();
+        await expect.poll(() => pageBuildId(page), { timeout: 60_000 }).toBe(buildIdOf("b"));
+        expectRegistrationKept(registrations, id);
+    });
+
     test("AC7: the first install does not reload the page", async ({ page }) => {
         const registrations = await trackRegistrations(page);
         const loads = countPageLoads(page);
