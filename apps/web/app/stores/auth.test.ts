@@ -5,6 +5,7 @@ import { useAuthStore } from "./auth";
 
 const { api, keyStore } = vi.hoisted(() => ({
     api: {
+        getMe: vi.fn(),
         logout: vi.fn(),
         getVapidPublicKey: vi.fn(),
         registerPushSubscription: vi.fn(),
@@ -227,5 +228,43 @@ describe("auth store logout", () => {
         expect(getRegistration).not.toHaveBeenCalled();
         expect(api.unregisterPushSubscription).not.toHaveBeenCalled();
         expect(api.logout).toHaveBeenCalled();
+    });
+});
+
+describe("auth store start-up load", () => {
+    beforeEach(() => {
+        setActivePinia(createPinia());
+        vi.resetAllMocks();
+        vi.stubGlobal("localStorage", memoryStorage());
+        localStorage.setItem("access_token", "access");
+        localStorage.setItem("refresh_token", "refresh");
+    });
+
+    afterEach(() => {
+        vi.unstubAllGlobals();
+    });
+
+    function rejectWithStatus(status: number) {
+        return Object.assign(new Error(`Request failed with status code ${status}`), { response: { status } });
+    }
+
+    it("keeps the session when the start-up refresh fails with a 5xx", async () => {
+        api.getMe.mockRejectedValue(rejectWithStatus(500));
+
+        await useAuthStore().loadUser();
+
+        expect(localStorage.getItem("access_token")).toBe("access");
+        expect(localStorage.getItem("refresh_token")).toBe("refresh");
+    });
+
+    it("signs out when the start-up refresh is rejected with a 401", async () => {
+        api.getMe.mockRejectedValue(rejectWithStatus(401));
+
+        const store = useAuthStore();
+        await store.loadUser();
+
+        expect(localStorage.getItem("access_token")).toBeNull();
+        expect(localStorage.getItem("refresh_token")).toBeNull();
+        expect(store.isAuthenticated).toBe(false);
     });
 });

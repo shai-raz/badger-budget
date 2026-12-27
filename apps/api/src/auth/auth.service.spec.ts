@@ -1,5 +1,5 @@
 import { Test, TestingModule } from "@nestjs/testing";
-import { JwtService } from "@nestjs/jwt";
+import { JsonWebTokenError, JwtService, NotBeforeError, TokenExpiredError } from "@nestjs/jwt";
 import { UserRole } from "@prisma/client";
 import {
     BadRequestException,
@@ -476,7 +476,7 @@ describe("AuthService", () => {
                 expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
             });
             mockPrismaService.user.findUnique.mockResolvedValue(mockUser);
-            mockPrismaService.refreshToken.delete.mockResolvedValue({});
+            mockPrismaService.refreshToken.deleteMany.mockResolvedValue({ count: 1 });
             mockJwtService.sign.mockReturnValueOnce("new-access-token").mockReturnValueOnce("new-refresh-token");
             mockPrismaService.refreshToken.create.mockResolvedValue({});
 
@@ -485,29 +485,127 @@ describe("AuthService", () => {
             expect(mockJwtService.verify).toHaveBeenCalledWith(refreshToken, {
                 secret: process.env.JWT_REFRESH_SECRET,
             });
-            expect(mockPrismaService.refreshToken.delete).toHaveBeenCalled();
+            expect(mockPrismaService.refreshToken.deleteMany).toHaveBeenCalledWith({ where: { id: "token-id" } });
             expect(result).toHaveProperty("accessToken");
             expect(result).toHaveProperty("refreshToken");
         });
 
-        it("should throw UnauthorizedException if refresh token is invalid", async () => {
-            const refreshToken = "invalid-token";
+        describe("401 only for an invalid token", () => {
+            const refreshToken = "refresh-token";
+            const storedToken = {
+                id: "token-id",
+                token: refreshToken,
+                userId: "user-id",
+                expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
+            };
 
-            mockJwtService.verify.mockImplementation(() => {
-                throw new Error("Invalid token");
+            beforeEach(() => {
+                mockJwtService.verify.mockReset();
+                mockPrismaService.refreshToken.findFirst.mockReset();
+                mockPrismaService.user.findUnique.mockReset();
+                mockPrismaService.refreshToken.deleteMany.mockReset();
+                mockJwtService.verify.mockReturnValue({ sub: "user-id", email: "test@example.com" });
             });
 
-            await expect(service.refreshTokens(refreshToken)).rejects.toThrow(UnauthorizedException);
+            it.each([
+                ["a bad signature", () => new JsonWebTokenError("invalid signature")],
+                ["an expired token", () => new TokenExpiredError("jwt expired", new Date())],
+                ["a token not yet valid", () => new NotBeforeError("jwt not active", new Date())],
+            ])("throws UnauthorizedException for %s", async (_label, makeError) => {
+                mockJwtService.verify.mockImplementation(() => {
+                    throw makeError();
+                });
+
+                await expect(service.refreshTokens(refreshToken)).rejects.toThrow(UnauthorizedException);
+                expect(mockPrismaService.refreshToken.findFirst).not.toHaveBeenCalled();
+            });
+
+            it("throws UnauthorizedException if refresh token not found in DB", async () => {
+                mockPrismaService.refreshToken.findFirst.mockResolvedValue(null);
+
+                await expect(service.refreshTokens(refreshToken)).rejects.toThrow(UnauthorizedException);
+                expect(mockPrismaService.refreshToken.deleteMany).not.toHaveBeenCalled();
+            });
+
+            it("throws UnauthorizedException if the user no longer exists", async () => {
+                mockPrismaService.refreshToken.findFirst.mockResolvedValue(storedToken);
+                mockPrismaService.user.findUnique.mockResolvedValue(null);
+
+                await expect(service.refreshTokens(refreshToken)).rejects.toThrow(UnauthorizedException);
+                expect(mockPrismaService.refreshToken.deleteMany).not.toHaveBeenCalled();
+            });
+
+            it("throws UnauthorizedException if a concurrent refresh already rotated the token", async () => {
+                mockPrismaService.refreshToken.findFirst.mockResolvedValue(storedToken);
+                mockPrismaService.user.findUnique.mockResolvedValue(mockUser);
+                mockPrismaService.refreshToken.deleteMany.mockResolvedValue({ count: 0 });
+
+                await expect(service.refreshTokens(refreshToken)).rejects.toThrow(UnauthorizedException);
+                expect(mockPrismaService.refreshToken.create).not.toHaveBeenCalled();
+            });
         });
 
-        it("should throw UnauthorizedException if refresh token not found in DB", async () => {
-            const refreshToken = "valid-refresh-token";
-            const payload = { sub: "user-id", email: "test@example.com" };
+        describe("non-auth failures propagate instead of becoming 401", () => {
+            const refreshToken = "refresh-token";
+            const storedToken = {
+                id: "token-id",
+                token: refreshToken,
+                userId: "user-id",
+                expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
+            };
 
-            mockJwtService.verify.mockReturnValue(payload);
-            mockPrismaService.refreshToken.findFirst.mockResolvedValue(null);
+            beforeEach(() => {
+                mockJwtService.verify.mockReset();
+                mockPrismaService.refreshToken.findFirst.mockReset();
+                mockPrismaService.user.findUnique.mockReset();
+                mockPrismaService.refreshToken.deleteMany.mockReset();
+                mockPrismaService.refreshToken.create.mockReset();
+                mockJwtService.verify.mockReturnValue({ sub: "user-id", email: "test@example.com" });
+            });
 
-            await expect(service.refreshTokens(refreshToken)).rejects.toThrow(UnauthorizedException);
+            it("propagates a non-JWT error from verify", async () => {
+                const error = new Error("secretOrPrivateKey must have a value");
+                mockJwtService.verify.mockImplementation(() => {
+                    throw error;
+                });
+
+                await expect(service.refreshTokens(refreshToken)).rejects.toBe(error);
+            });
+
+            it("propagates a database error from findFirst", async () => {
+                const error = new Error("connection refused");
+                mockPrismaService.refreshToken.findFirst.mockRejectedValue(error);
+
+                await expect(service.refreshTokens(refreshToken)).rejects.toBe(error);
+            });
+
+            it("propagates a database error from user lookup", async () => {
+                const error = new Error("connection refused");
+                mockPrismaService.refreshToken.findFirst.mockResolvedValue(storedToken);
+                mockPrismaService.user.findUnique.mockRejectedValue(error);
+
+                await expect(service.refreshTokens(refreshToken)).rejects.toBe(error);
+            });
+
+            it("propagates a database error from deleteMany", async () => {
+                const error = new Error("connection refused");
+                mockPrismaService.refreshToken.findFirst.mockResolvedValue(storedToken);
+                mockPrismaService.user.findUnique.mockResolvedValue(mockUser);
+                mockPrismaService.refreshToken.deleteMany.mockRejectedValue(error);
+
+                await expect(service.refreshTokens(refreshToken)).rejects.toBe(error);
+            });
+
+            it("propagates a database error from create", async () => {
+                const error = new Error("connection refused");
+                mockPrismaService.refreshToken.findFirst.mockResolvedValue(storedToken);
+                mockPrismaService.user.findUnique.mockResolvedValue(mockUser);
+                mockPrismaService.refreshToken.deleteMany.mockResolvedValue({ count: 1 });
+                mockPrismaService.refreshToken.create.mockRejectedValue(error);
+                mockJwtService.sign.mockReturnValueOnce("access-token").mockReturnValueOnce("refresh-token");
+
+                await expect(service.refreshTokens(refreshToken)).rejects.toBe(error);
+            });
         });
     });
 

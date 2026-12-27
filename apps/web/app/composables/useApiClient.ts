@@ -30,6 +30,13 @@ export const useApiClient = () => {
                 return null;
             },
 
+            // Serialises refreshes across tabs so a rotated refresh token is never spent twice
+            // The lock manager's typing wraps an async callback in a second Promise, so unwrap it here
+            withRefreshLock: <T>(fn: () => Promise<T>): Promise<T> =>
+                typeof navigator !== "undefined" && navigator.locks
+                    ? navigator.locks.request("badger-auth-refresh", fn).then((result) => result)
+                    : fn(),
+
             setTokens: async (accessToken: string, refreshToken: string) => {
                 if (import.meta.client) {
                     localStorage.setItem("access_token", accessToken);
