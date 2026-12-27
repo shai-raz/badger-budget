@@ -1,7 +1,9 @@
-import { readonly, ref, watch } from "vue";
+import { computed, readonly, ref, watch } from "vue";
 import {
+    afterPageSettles,
     applySwEvent,
     autoSwitchDecision,
+    displayedSwUpdate,
     initialSwUpdate,
     nextUpdateCheck,
     shouldReloadOnControllerChange,
@@ -18,6 +20,9 @@ const isSupported = (): boolean => typeof navigator !== "undefined" && "serviceW
 const hasController = (): boolean => isSupported() && navigator.serviceWorker.controller !== null;
 
 const sw = ref<SwUpdate>(initialSwUpdate(isSupported()));
+/** A waiting worker is due to be switched to once the page settles; see switchWhenSettled. */
+const switchPending = ref(false);
+const shown = computed(() => displayedSwUpdate(sw.value, switchPending.value));
 const liveContext = ref<UpdateCheckContext>({ serverLive: false, liveAt: null, plainReloadBlocked: false });
 
 let registration: ServiceWorkerRegistration | null = null;
@@ -65,15 +70,27 @@ export function handleControllerChange(reload: () => void): void {
     reload();
 }
 
-/** A version waiting when the app opened is switched to at once (A3). */
+/**
+ * Switches to the waiting worker once the page has settled (afterPageSettles), and only if the rule still allows it
+ * then. Not sent inline: a SKIP_WAITING that arrives while the page is starting is never acted on by Chromium.
+ */
+function switchWhenSettled(waitingAtOpen: boolean): void {
+    switchPending.value = true;
+    afterPageSettles(() => {
+        switchPending.value = false;
+        if (autoSwitchDecision(waitingAtOpen, interacted) === "switch") activateWaiting();
+    }, window);
+}
+
+/** A version waiting when the app opened is switched to (A3). */
 export function switchToWaitingAtOpen(): void {
-    if (autoSwitchDecision(true, interacted) === "switch") activateWaiting();
+    switchWhenSettled(true);
 }
 
 /** A version that finished downloading after opening is switched to only while the page is untouched (A4). */
 export function handleDownloaded(): void {
     recordSwEvent("installed");
-    if (autoSwitchDecision(false, interacted) === "switch") activateWaiting();
+    if (autoSwitchDecision(false, interacted) === "switch") switchWhenSettled(false);
 }
 
 /** Watches the worker being installed, so a finished or failed download updates the state. */
@@ -131,7 +148,7 @@ export function startUpdateScheduler(): void {
 }
 
 export const useSwUpdate = () => ({
-    state: readonly(sw),
+    state: readonly(shown),
     setUpdateContext,
     checkForUpdate,
     activateWaiting,

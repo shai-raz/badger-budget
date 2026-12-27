@@ -97,6 +97,34 @@ export function autoSwitchDecision(waitingAtOpen: boolean, interacted: boolean):
     return waitingAtOpen || !interacted ? "switch" : "toast";
 }
 
+/**
+ * How long after the page loads an at-open switch waits. Chromium never activates a worker when SKIP_WAITING arrives
+ * while the page is still starting up (its first API calls are in flight); it leaves the worker waiting, and later
+ * messages do not free it. A second or so after load is clear of that window.
+ */
+export const OPEN_SWITCH_SETTLE_MS = 2_000;
+
+/**
+ * The state the page shows. A waiting worker that is about to be switched to reads as downloading, so the page does not
+ * offer a Reload (or the ready toast) for a moment before it switches on its own.
+ */
+export function displayedSwUpdate(sw: SwUpdate, switchPending: boolean): SwUpdate {
+    return switchPending && sw.state === "waiting" ? { ...sw, state: "downloading" } : sw;
+}
+
+/** The parts of the page's window that afterPageSettles reads. */
+export interface PageWindowLike {
+    readonly document: { readonly readyState: string };
+    addEventListener(type: "load", listener: () => void, options: { once: true }): void;
+}
+
+/** Runs `run` once the page has loaded and settled for OPEN_SWITCH_SETTLE_MS. */
+export function afterPageSettles(run: () => void, win: PageWindowLike): void {
+    const settle = () => setTimeout(run, OPEN_SWITCH_SETTLE_MS);
+    if (win.document.readyState === "complete") settle();
+    else win.addEventListener("load", settle, { once: true });
+}
+
 export const RETRY_DELAYS_MS = [10_000, 30_000, 60_000, 120_000, 300_000] as const;
 
 /** Backoff after `fruitless` consecutive unsuccessful checks, capped at the last delay. */

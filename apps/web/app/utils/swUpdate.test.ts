@@ -1,7 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+    afterPageSettles,
     applySwEvent,
     autoSwitchDecision,
+    displayedSwUpdate,
+    OPEN_SWITCH_SETTLE_MS,
     deriveSwState,
     initialSwUpdate,
     nextUpdateCheck,
@@ -172,6 +175,59 @@ describe("autoSwitchDecision", () => {
 
     it("shows the toast when a download finishes after open and the user has interacted (A4)", () => {
         expect(autoSwitchDecision(false, true)).toBe("toast");
+    });
+});
+
+describe("displayedSwUpdate", () => {
+    const waiting: SwUpdate = { state: "waiting", checkStartedAt: 1, checkEndedAt: 2, fruitless: 0 };
+
+    it("shows a waiting worker as downloading while its switch is pending", () => {
+        expect(displayedSwUpdate(waiting, true).state).toBe("downloading");
+    });
+
+    it("shows a waiting worker as waiting once no switch is pending", () => {
+        expect(displayedSwUpdate(waiting, false)).toBe(waiting);
+    });
+
+    it("leaves other states alone", () => {
+        const downloading: SwUpdate = { ...waiting, state: "downloading" };
+        expect(displayedSwUpdate(downloading, true)).toBe(downloading);
+    });
+});
+
+describe("afterPageSettles", () => {
+    beforeEach(() => vi.useFakeTimers());
+    afterEach(() => vi.useRealTimers());
+
+    const fakeWindow = (readyState: DocumentReadyState) => {
+        const listeners: Array<() => void> = [];
+        const win = {
+            document: { readyState },
+            addEventListener: (_type: string, listener: () => void) => listeners.push(listener),
+        };
+        return { win, load: () => listeners.forEach((listener) => listener()) };
+    };
+
+    it("runs once the page has loaded, after the settle delay", () => {
+        const { win, load } = fakeWindow("loading");
+        const run = vi.fn();
+        afterPageSettles(run, win);
+        vi.advanceTimersByTime(OPEN_SWITCH_SETTLE_MS * 10);
+        expect(run).not.toHaveBeenCalled();
+
+        load();
+        vi.advanceTimersByTime(OPEN_SWITCH_SETTLE_MS - 1);
+        expect(run).not.toHaveBeenCalled();
+        vi.advanceTimersByTime(1);
+        expect(run).toHaveBeenCalledTimes(1);
+    });
+
+    it("runs after the settle delay at once when the page has already loaded", () => {
+        const { win } = fakeWindow("complete");
+        const run = vi.fn();
+        afterPageSettles(run, win);
+        vi.advanceTimersByTime(OPEN_SWITCH_SETTLE_MS);
+        expect(run).toHaveBeenCalledTimes(1);
     });
 });
 
