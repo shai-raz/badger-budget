@@ -24,6 +24,16 @@ async function startServiceWorker(): Promise<void> {
     const controllerAtLoad = container.controller !== null;
     container.addEventListener("controllerchange", () => handleControllerChange(() => window.location.reload()));
 
+    // Read before registering: register() can resolve only after a download it started has finished. A worker waiting
+    // then arrived after the page opened, so it follows the interaction rule (A4), not the at-open rule (A3). Watching
+    // from here also catches a download that began before this code ran.
+    const existing = await container.getRegistration("/").catch(() => undefined);
+    const waitingAtOpen = Boolean(existing?.waiting);
+    if (existing) {
+        existing.addEventListener("updatefound", () => watchInstalling(existing.installing));
+        watchInstalling(existing.installing);
+    }
+
     let registration: ServiceWorkerRegistration;
     try {
         registration = await container.register("/sw.js", { scope: "/" });
@@ -32,8 +42,8 @@ async function startServiceWorker(): Promise<void> {
         return;
     }
     attachRegistration(registration, controllerAtLoad);
-    registration.addEventListener("updatefound", () => watchInstalling(registration.installing));
-    if (registration.waiting) switchToWaitingAtOpen();
+    if (!existing) registration.addEventListener("updatefound", () => watchInstalling(registration.installing));
+    if (waitingAtOpen) switchToWaitingAtOpen();
     startUpdateScheduler();
     await checkForUpdate();
 }
