@@ -94,12 +94,12 @@ export function applySwEvent(
 }
 
 /**
- * Whether a controller change reloads this page. A page with no active worker at load was the first install, so it
- * stays put (AC7); a page reloads at most once. A hard reload has no controller but does have an active worker, so it
- * reloads.
+ * Whether a controller change reloads this page. `isSwap` is true when a worker was active at load or the page has
+ * already seen a controller change: a swap under this page. The first install's claim is not a swap, so the page stays
+ * put (AC7). A page reloads at most once. A hard reload has no controller but does have an active worker, so it reloads.
  */
-export function shouldReloadOnControllerChange(hadActiveAtLoad: boolean, alreadyReloading: boolean): boolean {
-    return hadActiveAtLoad && !alreadyReloading;
+export function shouldReloadOnControllerChange(isSwap: boolean, alreadyReloading: boolean): boolean {
+    return isSwap && !alreadyReloading;
 }
 
 /**

@@ -167,11 +167,11 @@ describe("applySwEvent", () => {
 });
 
 describe("shouldReloadOnControllerChange", () => {
-    it("reloads when a worker was active at load and the page is not reloading yet", () => {
+    it("reloads on a swap when the page is not reloading yet", () => {
         expect(shouldReloadOnControllerChange(true, false)).toBe(true);
     });
 
-    it("never reloads on the first install, when no worker was active at load (AC7)", () => {
+    it("never reloads on the first install, which is not a swap (AC7)", () => {
         expect(shouldReloadOnControllerChange(false, false)).toBe(false);
     });
 
