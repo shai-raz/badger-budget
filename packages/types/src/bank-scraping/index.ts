@@ -10,6 +10,7 @@ export type { IScraperJob, ScraperJobStatus } from "./IScraperJob";
 export type { ISyncImportedTransaction } from "./ISyncImportedTransaction";
 export type { IAutoSyncScheduleFields } from "./IAutoSyncScheduleFields";
 export type { IEnableAutoSync } from "./IEnableAutoSync";
+export type { IAttachAutoSync } from "./IAttachAutoSync";
 export type { IUpdateAutoSyncSchedule } from "./IUpdateAutoSyncSchedule";
 export type { IAutoSyncConnectionRef } from "./IAutoSyncConnectionRef";
 export type { IAutoSyncStatus } from "./IAutoSyncStatus";

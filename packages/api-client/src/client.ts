@@ -36,6 +36,7 @@ import type {
     IAutoSyncState,
     IAutoSyncStatus,
     IEnableAutoSync,
+    IAttachAutoSync,
     IUpdateAutoSyncSchedule,
     SpendingReport,
     MonthlySpending,
@@ -973,6 +974,11 @@ export class ApiClient {
 
     async enableAutoSync(body: IEnableAutoSync): Promise<IAutoSyncStatus> {
         const response = await this.client.post<IAutoSyncStatus>("/bank-sync/auto-sync", body);
+        return response.data;
+    }
+
+    async attachAutoSync(body: IAttachAutoSync): Promise<IAutoSyncStatus> {
+        const response = await this.client.post<IAutoSyncStatus>("/bank-sync/auto-sync/attach", body);
         return response.data;
     }
 

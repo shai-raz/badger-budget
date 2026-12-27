@@ -1,10 +1,13 @@
 import { Body, Controller, Delete, Get, HttpCode, HttpStatus, Patch, Post, UseGuards } from "@nestjs/common";
 import { ApiBearerAuth, ApiOperation, ApiResponse, ApiTags } from "@nestjs/swagger";
+import { Throttle, ThrottlerGuard } from "@nestjs/throttler";
 import type { IAutoSyncState, IAutoSyncStatus } from "@badger/types";
 import { AutoSyncService } from "./auto-sync.service";
-import { EnableAutoSyncDto, UpdateAutoSyncScheduleDto } from "./dto";
+import { AttachAutoSyncDto, EnableAutoSyncDto, UpdateAutoSyncScheduleDto } from "./dto";
 import { JwtAuthGuard } from "../auth/guards/jwt-auth.guard";
 import { CurrentUser } from "../auth/decorators/current-user.decorator";
+
+const MINUTE_MS = 60_000;
 
 @ApiTags("bank-sync")
 @Controller("bank-sync/auto-sync")
@@ -22,6 +25,18 @@ export class AutoSyncController {
     @ApiResponse({ status: 429, description: "Too many wrong PIN attempts" })
     enable(@Body() dto: EnableAutoSyncDto, @CurrentUser() user: { id: string }): Promise<IAutoSyncStatus> {
         return this.autoSyncService.enable(user.id, dto);
+    }
+
+    @Post("attach")
+    @UseGuards(ThrottlerGuard)
+    @Throttle({ default: { limit: 10, ttl: MINUTE_MS } })
+    @HttpCode(HttpStatus.OK)
+    @ApiOperation({ summary: "Re-link automatic bank sync to this device's push subscription" })
+    @ApiResponse({ status: 200, description: "Auto-sync is linked to the subscription; returns its status" })
+    @ApiResponse({ status: 403, description: "Device key does not match the grant" })
+    @ApiResponse({ status: 404, description: "Auto-sync is not on, or the push subscription is not the user's" })
+    attach(@Body() dto: AttachAutoSyncDto, @CurrentUser() user: { id: string }): Promise<IAutoSyncStatus> {
+        return this.autoSyncService.attach(user.id, dto);
     }
 
     @Get()

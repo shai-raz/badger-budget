@@ -237,6 +237,25 @@ describe("PushSubscriptionsService", () => {
     });
 
     describe("unregister", () => {
+        it("deletes the grant of the endpoint's subscription in the same transaction, before the subscription", async () => {
+            prisma.pushSubscription.findMany.mockResolvedValue([{ id: "sub-1" }]);
+
+            await service.unregister(USER.id, DTO.endpoint);
+
+            expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+            expect(prisma.pushSubscription.findMany).toHaveBeenCalledWith({
+                where: { userId: USER.id, endpoint: DTO.endpoint },
+                select: { id: true },
+            });
+            expect(prisma.autoSyncCredential.deleteMany).toHaveBeenCalledWith({
+                where: { grant: { pushSubscriptionId: "sub-1" } },
+            });
+            expect(prisma.autoSyncGrant.deleteMany).toHaveBeenCalledWith({ where: { pushSubscriptionId: "sub-1" } });
+            expect(prisma.autoSyncGrant.deleteMany.mock.invocationCallOrder[0]).toBeLessThan(
+                prisma.pushSubscription.deleteMany.mock.invocationCallOrder[0],
+            );
+        });
+
         it("deletes by caller and endpoint", async () => {
             await service.unregister(USER.id, DTO.endpoint);
 

@@ -775,13 +775,13 @@ model AutoSyncGrant {
   missedRuns         Int       @default(0) @map("missed_runs")
   // Set once the expiry warning push has been sent, so it goes out once per grant.
   expiryWarnedAt     DateTime? @map("expiry_warned_at") @db.Timestamp(6)
-  // The device that receives this grant's run and result pushes.
-  pushSubscriptionId String    @map("push_subscription_id") @db.Uuid
+  // The device that receives this grant's run and result pushes. Null once that device's subscription is gone.
+  pushSubscriptionId String?   @map("push_subscription_id") @db.Uuid
   createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamp(6)
   updatedAt          DateTime  @updatedAt @map("updated_at") @db.Timestamp(6)
 
   user             User                 @relation(fields: [userId], references: [id], onDelete: Cascade)
-  pushSubscription PushSubscription     @relation(fields: [pushSubscriptionId], references: [id], onDelete: Cascade)
+  pushSubscription PushSubscription?    @relation(fields: [pushSubscriptionId], references: [id], onDelete: SetNull)
   credentials      AutoSyncCredential[]
 
   @@index([dueAt])

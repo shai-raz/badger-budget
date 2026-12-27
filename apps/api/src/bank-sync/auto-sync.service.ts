@@ -1,5 +1,12 @@
 import { randomBytes, randomUUID } from "crypto";
-import { BadRequestException, Injectable, Logger, NotFoundException, UnauthorizedException } from "@nestjs/common";
+import {
+    BadRequestException,
+    ForbiddenException,
+    Injectable,
+    Logger,
+    NotFoundException,
+    UnauthorizedException,
+} from "@nestjs/common";
 import {
     AUTO_SYNC_KEY_BYTES,
     DEFAULT_AUTO_SYNC_DURATION_DAYS,
@@ -13,6 +20,7 @@ import {
     type NotificationContent,
 } from "@badger/shared-data";
 import type { IAutoSyncStatus } from "@badger/types";
+import { Prisma } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import { CredentialCryptoService, GrantDecryptError } from "../crypto/credential-crypto.service";
 import { BankSyncService } from "./bank-sync.service";
@@ -20,6 +28,7 @@ import type { CredentialSource, SyncJobSummary } from "./credential-source";
 import { EnableAutoSyncDto } from "./dto/enable-auto-sync.dto";
 import { AutoSyncScheduleDto } from "./dto/auto-sync-schedule.dto";
 import { UpdateAutoSyncScheduleDto } from "./dto/update-auto-sync-schedule.dto";
+import { AttachAutoSyncDto } from "./dto/attach-auto-sync.dto";
 import { canonicalTimeZone, jitterRunAt, nextScheduledRunAt, parseAutoSyncSchedule } from "./auto-sync-schedule";
 import { sha256Hex } from "../oauth/oauth-crypto";
 import { PushService } from "../notifications/push.service";
@@ -33,22 +42,49 @@ const DAY_MS = 86_400_000;
 /** The one refusal every failed run gets, so a caller cannot tell which check failed. */
 const runRejected = () => new UnauthorizedException("Auto-sync run rejected");
 
-/** Deletes a grant and its credential copies, for a device whose push subscription is gone for good. */
+/** A wrong device key on attach is a 403, not a 401, so the web client does not treat it as an expired session. */
+const attachKeyRejected = () => new ForbiddenException("Auto-sync device key rejected");
+
+/** Deletes a grant and its credential copies, for a device whose subscription was removed or moved to another user. */
 export async function deleteAutoSyncGrant(prisma: PrismaService, grantId: string): Promise<void> {
     await prisma.autoSyncCredential.deleteMany({ where: { grantId } });
     await prisma.autoSyncGrant.deleteMany({ where: { id: grantId } });
 }
 
-/** True while the grant's push subscription is live and still belongs to the grant's user. */
-export async function isGrantSubscriptionOwned(
+/**
+ * Unlinks a grant from a device subscription that is gone for good, keeping the grant and its credential copies. The
+ * subscription match is conditional, so a late failure never undoes a re-attach to a new subscription.
+ */
+export async function detachAutoSyncGrant(
     prisma: PrismaService,
-    grant: { userId: string; pushSubscriptionId: string },
-): Promise<boolean> {
-    const subscription = await prisma.pushSubscription.findFirst({
+    grantId: string,
+    subscriptionId: string | null,
+): Promise<void> {
+    await prisma.autoSyncGrant.updateMany({
+        where: { id: grantId, OR: [{ pushSubscriptionId: subscriptionId }, { pushSubscriptionId: null }] },
+        data: { pushSubscriptionId: null, runTokenHash: null, runTokenExpiresAt: null },
+    });
+}
+
+/**
+ * "owned" while the grant's push subscription is live and belongs to its user; "removed" when it was removed or moved
+ * to another user; "dead" when the row is gone or the grant has no subscription.
+ */
+export async function grantSubscriptionState(
+    prisma: PrismaService,
+    grant: { userId: string; pushSubscriptionId: string | null },
+): Promise<"owned" | "dead" | "removed"> {
+    if (grant.pushSubscriptionId === null) return "dead";
+    const owned = await prisma.pushSubscription.findFirst({
         where: { id: grant.pushSubscriptionId, userId: grant.userId, removedAt: null },
         select: { id: true },
     });
-    return subscription !== null;
+    if (owned) return "owned";
+    const row = await prisma.pushSubscription.findUnique({
+        where: { id: grant.pushSubscriptionId },
+        select: { id: true },
+    });
+    return row ? "removed" : "dead";
 }
 
 const GRANT_STATUS_SELECT = {
@@ -72,7 +108,7 @@ const GRANT_STATUS_SELECT = {
 type GrantStatusRow = {
     id: string;
     deviceLabel: string;
-    pushSubscriptionId: string;
+    pushSubscriptionId: string | null;
     intervalUnit: string;
     intervalCount: number;
     windowStartMinute: number | null;
@@ -93,7 +129,7 @@ type ConnectionRef = { id: string; displayName: string };
 type RunGrant = {
     id: string;
     userId: string;
-    pushSubscriptionId: string;
+    pushSubscriptionId: string | null;
     intervalUnit: AutoSyncIntervalUnit;
     intervalCount: number;
 };
@@ -180,9 +216,11 @@ function toStatus(
     }
 
     const lastActivity = grant.lastRunAt ?? grant.createdAt;
+    // A detached grant has no device to receive its runs, so it is unreachable from the start.
     const unreachable =
-        grant.missedRuns >= AUTO_SYNC_UNREACHABLE_MISSES &&
-        now.getTime() - lastActivity.getTime() >= AUTO_SYNC_UNREACHABLE_AFTER_MS;
+        grant.pushSubscriptionId === null ||
+        (grant.missedRuns >= AUTO_SYNC_UNREACHABLE_MISSES &&
+            now.getTime() - lastActivity.getTime() >= AUTO_SYNC_UNREACHABLE_AFTER_MS);
 
     return {
         id: grant.id,
@@ -395,6 +433,77 @@ export class AutoSyncService {
     }
 
     /**
+     * Re-links a grant to a live device subscription, typically after its device's subscription died and detached the
+     * grant. The device key proves the device. Re-attaching restarts the schedule from now and clears any run in flight.
+     */
+    async attach(userId: string, dto: AttachAutoSyncDto, now: Date = new Date()): Promise<IAutoSyncStatus> {
+        const grant = await this.prisma.autoSyncGrant.findFirst({
+            where: { userId, expiresAt: { gt: now } },
+            select: { ...GRANT_STATUS_SELECT, keyCheckCt: true, keyCheckIv: true, keyCheckAuthTag: true },
+        });
+        if (!grant) {
+            throw new NotFoundException("Auto-sync is not on");
+        }
+
+        const deviceKey = Buffer.from(dto.key, "base64url");
+        if (deviceKey.length !== AUTO_SYNC_KEY_BYTES) throw attachKeyRejected();
+        const grantKey = this.credentialCryptoService.deriveGrantKey(deviceKey, grant.id);
+        const keyCheck = { ciphertext: grant.keyCheckCt, iv: grant.keyCheckIv, authTag: grant.keyCheckAuthTag };
+        if (!this.credentialCryptoService.verifyGrantKeyCheck(keyCheck, grantKey, grant.id)) {
+            throw attachKeyRejected();
+        }
+
+        const subscription = await this.prisma.pushSubscription.findFirst({
+            where: { id: dto.pushSubscriptionId, userId, removedAt: null },
+            select: { id: true },
+        });
+        if (!subscription) {
+            throw new NotFoundException("Push subscription not found");
+        }
+        if (grant.pushSubscriptionId === subscription.id) {
+            return this.buildStatus(userId, grant, now);
+        }
+
+        if (!isAutoSyncIntervalUnit(grant.intervalUnit)) {
+            throw new Error(`Auto-sync grant ${grant.id} has an unknown interval unit`);
+        }
+        const parsed = parseAutoSyncSchedule({
+            intervalUnit: grant.intervalUnit,
+            intervalCount: grant.intervalCount,
+            windowStartMinute: grant.windowStartMinute,
+            windowEndMinute: grant.windowEndMinute,
+            runAtMinute: grant.runAtMinute,
+        });
+        if (parsed.ok === false) {
+            throw new Error(`Auto-sync grant ${grant.id} has an invalid schedule`);
+        }
+
+        const scheduledRunAt = nextScheduledRunAt(parsed.schedule, grant.timeZone, now, null);
+        const updated = await this.prisma.autoSyncGrant
+            .update({
+                where: { id: grant.id },
+                data: {
+                    pushSubscriptionId: subscription.id,
+                    runTokenHash: null,
+                    runTokenExpiresAt: null,
+                    missedRuns: 0,
+                    scheduledRunAt,
+                    dueAt: jitterRunAt(scheduledRunAt, parsed.schedule.intervalUnit),
+                },
+                select: GRANT_STATUS_SELECT,
+            })
+            .catch((error: unknown): never => {
+                // Deleted (turned off or re-enabled) after the read above: the same answer as the lookup.
+                if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2025") {
+                    throw new NotFoundException("Auto-sync is not on");
+                }
+                throw error;
+            });
+
+        return this.buildStatus(userId, updated, now);
+    }
+
+    /**
      * Issues the one-time token a scheduled run presents; only its hash is stored. Issuing over a token that was
      * never used counts that token's run as missed.
      */
@@ -463,8 +572,8 @@ export class AutoSyncService {
             intervalCount: grant.intervalCount,
         };
 
-        // A device removed, or moved to another user, after the token was issued: refuse before the token is spent.
-        if (!(await isGrantSubscriptionOwned(this.prisma, runGrant))) throw runRejected();
+        // A device removed, moved to another user, or detached after the token was issued: refuse before the token is spent.
+        if ((await grantSubscriptionState(this.prisma, runGrant)) !== "owned") throw runRejected();
 
         const rows = await this.prisma.autoSyncCredential.findMany({
             where: { grantId: grant.id, connection: { deletedAt: null, isActive: true } },
@@ -539,10 +648,15 @@ export class AutoSyncService {
     /**
      * Pushes a run's result to the device that ran it, so "Syncing…" is always replaced. Auto-sync notices can't be
      * muted, so stored preferences are not consulted. A subscription that was removed, or now belongs to another user,
-     * gets nothing: the grant is deleted instead.
+     * gets nothing and its grant is deleted; one that is gone for good detaches the grant instead.
      */
     private async sendRunResult(grant: RunGrant, summary: SyncJobSummary): Promise<void> {
-        if (!(await isGrantSubscriptionOwned(this.prisma, grant))) {
+        const state = await grantSubscriptionState(this.prisma, grant);
+        if (state === "dead") {
+            await detachAutoSyncGrant(this.prisma, grant.id, grant.pushSubscriptionId);
+            return;
+        }
+        if (state === "removed") {
             await deleteAutoSyncGrant(this.prisma, grant.id);
             return;
         }
@@ -555,9 +669,9 @@ export class AutoSyncService {
             ttl: autoSyncRunTokenTtlMs(grant.intervalUnit, grant.intervalCount) / 1000,
         });
 
-        // The device subscription is gone for good, so the grant can never run again: delete it.
+        // The device subscription is gone for good: detach the grant so it never runs again, keeping its credentials.
         if (results.some((result) => result.outcome === "gone")) {
-            await deleteAutoSyncGrant(this.prisma, grant.id);
+            await detachAutoSyncGrant(this.prisma, grant.id, grant.pushSubscriptionId);
         }
     }
 
