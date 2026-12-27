@@ -55,10 +55,13 @@ Visual rules are in [DESIGN.md](DESIGN.md#dialogs-and-forms).
 
 ## In-app upgrade
 
-- `useUpgrade` keeps the upgrade this browser started in localStorage (`pendingUpgrade`, keyed by user id, shared across tabs); the server stays the source of truth. Phase, view and poll rules are pure functions in `utils/upgradeTracking.ts`; change them there, with tests.
-- `UpgradeToast` (mounted once in the layout) owns the `upgrade` toast group and the `/system/info` poll, which runs only while an upgrade is in flight. Toasts are announced in its `onMounted`: an announcement during setup is lost.
-- `reloadNow` (`utils/reloadNow.ts`) is the only reload onto a new build, and runs only from the user's Reload action, never while polling: the PWA plugin reloads every tab when a new service worker activates.
-- `useSystemInfo` is keyed per user, since `upgradeAvailable` depends on the viewer's role.
+- The worker is prompt-mode (`registerType: "prompt"`, no `skipWaiting`). `plugins/sw-update.client.ts` is the only registrar and reloader: it reloads once on `controllerchange`, only if a controller existed at load. Never unregister the worker.
+- `sw/sw-push.ts` skips waiting only when the `UPDATE_FLOW_MARKER` cache exists (`utils/swUpdate.ts`). Never delete or rename it; older installs need it.
+- Display phase = server phase + worker state (`displayPhase()`). `failed` never offers Reload; retries back off.
+- Reload is `reloadNow` (`utils/reloadNow.ts`), never called from polling.
+- `useUpgrade` keeps `pendingUpgrade` in localStorage per user; the server is the source of truth. Rules: `utils/upgradeTracking.ts`, `utils/swUpdate.ts`.
+- `UpgradeToast` owns the `upgrade` toast group and the `/system/info` poll (in-flight upgrades only). Announce toasts in `onMounted`, not setup.
+- `useSystemInfo` is keyed per user.
 
 ## Cross-cutting rules
 
