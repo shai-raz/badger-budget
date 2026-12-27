@@ -30,7 +30,7 @@ export interface PushSyncDeps {
     permission: NotificationPermission | null;
     getRegistration(): Promise<PushRegistrationLike | undefined>;
     fetchVapidKey(): Promise<string>;
-    register(data: IRegisterPushSubscriptionRequest): Promise<unknown>;
+    register(data: IRegisterPushSubscriptionRequest): Promise<IPushSubscription>;
     device: DeviceInfo;
 }
 
@@ -85,22 +85,25 @@ export function buildRegisterRequest(
 
 /**
  * Re-registers an existing subscription (re-keying it if the VAPID key changed). Silent when there is nothing to sync.
+ * Resolves with the registered row id, or null when nothing was registered.
  * A removed endpoint is turned off in this browser instead of being re-added: the page then shows "Off".
  */
-export async function syncPushSubscription(deps: PushSyncDeps): Promise<void> {
-    if (deps.permission !== "granted") return;
+export async function syncPushSubscription(deps: PushSyncDeps): Promise<string | null> {
+    if (deps.permission !== "granted") return null;
     const registration = await deps.getRegistration();
-    if (!registration) return;
+    if (!registration) return null;
     const existing = await registration.pushManager.getSubscription();
-    if (!existing) return;
+    if (!existing) return null;
 
     const publicKey = await deps.fetchVapidKey();
     const subscription = await ensureSubscription(registration, publicKey);
     try {
-        await deps.register(buildRegisterRequest(subscription, deps.device));
+        const registered = await deps.register(buildRegisterRequest(subscription, deps.device));
+        return registered.id;
     } catch (error) {
         if (!isRemovedRegistration(error)) throw error;
         await subscription.unsubscribe();
+        return null;
     }
 }
 

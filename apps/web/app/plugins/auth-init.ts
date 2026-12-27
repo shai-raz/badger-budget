@@ -1,7 +1,7 @@
 import { useAuthStore } from "~/stores/auth";
 import { useApiClient } from "~/composables/useApiClient";
 import { getLocaleCurrencyCode } from "~/utils/locale-currency";
-import { syncThisBrowserPush } from "~/utils/push/pushDeps";
+import { runRepair } from "~/composables/bankSync/useAutoSyncRepair";
 
 export default defineNuxtPlugin(async () => {
     const authStore = useAuthStore();
@@ -23,11 +23,11 @@ export default defineNuxtPlugin(async () => {
                     // Silently ignore — backfill is best-effort and non-blocking
                 });
 
-                // Re-register this browser's push subscription (if one exists) so the server row survives
-                // a key rotation or a removed device. Never prompts; never blocks app start.
+                // Re-register this browser's push subscription and repair its auto-sync grant, as one ordered flow.
+                // Never prompts; never blocks app start.
                 if (authStore.user?.isDemo !== true) {
-                    syncThisBrowserPush(apiClient).catch(() => {
-                        // Silently ignore — sync is best-effort
+                    runRepair(apiClient).catch(() => {
+                        // Silently ignore — repair is best-effort
                     });
                 }
             }
