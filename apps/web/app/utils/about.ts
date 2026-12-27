@@ -49,7 +49,8 @@ export function aboutStatus(
         };
     }
     if (phase === "downloading") {
-        const target = targetVersion ?? info.latest;
+        // The worker being downloaded comes from the running server, so it is info.version, not the newest release.
+        const target = targetVersion ?? info.version;
         return {
             kind: "downloading",
             headline: target ? `Downloading ${target}…` : "Downloading the new version…",

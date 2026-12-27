@@ -139,6 +139,43 @@ describe("useUpgrade", () => {
     });
 });
 
+describe("useUpgrade.targetVersion", () => {
+    beforeEach(() => {
+        info.value = {
+            version: "1.1.0",
+            commit: null,
+            latest: "1.2.0",
+            updateAvailable: true,
+            updateComparable: true,
+            checkedAt: null,
+            updateCheckEnabled: true,
+            upgradeAvailable: true,
+            releaseUrl: null,
+        };
+    });
+
+    it("names a worker downloaded for this server by the running version, not the newest release", async () => {
+        const { recordSwEvent, setActiveAtLoad } = await import("./useSwUpdate");
+        setActiveAtLoad(true);
+        recordSwEvent("installing");
+        const upgrade = await mountUpgrade();
+        await nextTick();
+
+        expect(upgrade.phase.value).toBe("downloading");
+        expect(upgrade.targetVersion.value).toBe("1.1.0");
+    });
+
+    it("shows no download for a first install", async () => {
+        const { recordSwEvent, setActiveAtLoad } = await import("./useSwUpdate");
+        setActiveAtLoad(false);
+        recordSwEvent("installing");
+        const upgrade = await mountUpgrade();
+        await nextTick();
+
+        expect(upgrade.phase.value).toBeNull();
+    });
+});
+
 describe("useUpgrade.reloadNow", () => {
     it("stamps the shared entry with the build it reloads from, so the same build cannot read as ready", async () => {
         stored.value = JSON.stringify(stampedReady);

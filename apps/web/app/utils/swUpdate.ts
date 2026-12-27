@@ -22,6 +22,7 @@ export function initialSwUpdate(supported: boolean): SwUpdate {
 export interface SwRegistrationLike {
     readonly installing: unknown;
     readonly waiting: unknown;
+    readonly active?: unknown;
 }
 
 export type SwEvent =
@@ -41,10 +42,20 @@ const CHECK_ENDING_EVENTS: ReadonlySet<SwEvent> = new Set([
     "register-failed",
 ]);
 
-/** Derives the state from the registration as it is now, plus the event that just happened. */
-export function deriveSwState(reg: SwRegistrationLike | null, event: SwEvent, hasController: boolean): SwState {
+/**
+ * Derives the state from the registration as it is now, plus the event that just happened. An install is a download
+ * only when there is a worker to update from (active at load, or active now). A first install is not: the page already
+ * runs that build, so it reads as current.
+ */
+export function deriveSwState(
+    reg: SwRegistrationLike | null,
+    event: SwEvent,
+    hasController: boolean,
+    hadActiveAtLoad: boolean,
+): SwState {
     if (reg?.waiting) return "waiting";
-    if (reg?.installing) return "downloading";
+    const updating = hadActiveAtLoad || Boolean(reg?.active);
+    if (reg?.installing && updating) return "downloading";
     switch (event) {
         case "check-start":
             return "checking";
@@ -56,7 +67,7 @@ export function deriveSwState(reg: SwRegistrationLike | null, event: SwEvent, ha
         case "register-failed":
             return hasController ? "failed" : "none";
         case "installing":
-            return "downloading";
+            return updating ? "downloading" : "current";
         case "installed":
             return "current";
     }
@@ -69,8 +80,9 @@ export function applySwEvent(
     event: SwEvent,
     hasController: boolean,
     now: number,
+    hadActiveAtLoad: boolean,
 ): SwUpdate {
-    const state = deriveSwState(reg, event, hasController);
+    const state = deriveSwState(reg, event, hasController, hadActiveAtLoad);
     const next: SwUpdate = { ...prev, state };
     if (event === "check-start") next.checkStartedAt = now;
     if (CHECK_ENDING_EVENTS.has(event) && (state === "current" || state === "failed")) {
@@ -82,11 +94,12 @@ export function applySwEvent(
 }
 
 /**
- * Whether a controller change reloads this page. A page without a controller at load was the first install, so it
- * stays put (AC7); a page reloads at most once.
+ * Whether a controller change reloads this page. A page with no active worker at load was the first install, so it
+ * stays put (AC7); a page reloads at most once. A hard reload has no controller but does have an active worker, so it
+ * reloads.
  */
-export function shouldReloadOnControllerChange(hadControllerAtLoad: boolean, alreadyReloading: boolean): boolean {
-    return hadControllerAtLoad && !alreadyReloading;
+export function shouldReloadOnControllerChange(hadActiveAtLoad: boolean, alreadyReloading: boolean): boolean {
+    return hadActiveAtLoad && !alreadyReloading;
 }
 
 /**

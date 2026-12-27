@@ -17,6 +17,7 @@ import {
 
 const idle: SwRegistrationLike = { installing: null, waiting: null };
 const installing: SwRegistrationLike = { installing: {}, waiting: null };
+const installingOverActive: SwRegistrationLike = { installing: {}, waiting: null, active: {} };
 const waiting: SwRegistrationLike = { installing: null, waiting: {} };
 
 const sw = (overrides: Partial<SwUpdate> = {}): SwUpdate => ({
@@ -43,61 +44,71 @@ describe("initialSwUpdate", () => {
 
 describe("deriveSwState", () => {
     it("is waiting whenever a worker is waiting, whatever the event", () => {
-        expect(deriveSwState(waiting, "check-resolved", true)).toBe("waiting");
-        expect(deriveSwState(waiting, "check-rejected", true)).toBe("waiting");
-        expect(deriveSwState(waiting, "redundant", true)).toBe("waiting");
+        expect(deriveSwState(waiting, "check-resolved", true, true)).toBe("waiting");
+        expect(deriveSwState(waiting, "check-rejected", true, true)).toBe("waiting");
+        expect(deriveSwState(waiting, "redundant", true, true)).toBe("waiting");
     });
 
-    it("is downloading whenever a worker is installing and none is waiting", () => {
-        expect(deriveSwState(installing, "check-resolved", true)).toBe("downloading");
-        expect(deriveSwState(installing, "redundant", true)).toBe("downloading");
-        expect(deriveSwState(installing, "installed", true)).toBe("downloading");
+    it("is downloading whenever a worker is installing over an active one and none is waiting", () => {
+        expect(deriveSwState(installing, "check-resolved", true, true)).toBe("downloading");
+        expect(deriveSwState(installing, "redundant", true, true)).toBe("downloading");
+        expect(deriveSwState(installing, "installed", true, true)).toBe("downloading");
     });
 
     it("is checking when a check starts with nothing waiting or installing", () => {
-        expect(deriveSwState(idle, "check-start", true)).toBe("checking");
+        expect(deriveSwState(idle, "check-start", true, true)).toBe("checking");
     });
 
     it("is current when a check resolves with nothing new", () => {
-        expect(deriveSwState(idle, "check-resolved", true)).toBe("current");
+        expect(deriveSwState(idle, "check-resolved", true, true)).toBe("current");
     });
 
     it("is failed when a check is rejected with nothing waiting or installing", () => {
-        expect(deriveSwState(idle, "check-rejected", true)).toBe("failed");
+        expect(deriveSwState(idle, "check-rejected", true, true)).toBe("failed");
     });
 
     it("is failed when a download turns redundant with nothing waiting or installing", () => {
-        expect(deriveSwState(idle, "redundant", true)).toBe("failed");
+        expect(deriveSwState(idle, "redundant", true, true)).toBe("failed");
     });
 
     it("is downloading, not failed, when a download turns redundant while a newer worker installs", () => {
-        expect(deriveSwState(installing, "redundant", true)).toBe("downloading");
+        expect(deriveSwState(installing, "redundant", true, true)).toBe("downloading");
     });
 
     it("is failed when registering fails and a worker already controls the page", () => {
-        expect(deriveSwState(null, "register-failed", true)).toBe("failed");
+        expect(deriveSwState(null, "register-failed", true, true)).toBe("failed");
     });
 
     it("is none when registering fails and no worker controls the page", () => {
-        expect(deriveSwState(null, "register-failed", false)).toBe("none");
+        expect(deriveSwState(null, "register-failed", false, false)).toBe("none");
     });
 
     it("is waiting after an install finishes with a worker waiting", () => {
-        expect(deriveSwState(waiting, "installed", true)).toBe("waiting");
+        expect(deriveSwState(waiting, "installed", true, true)).toBe("waiting");
     });
 
     it("is current when a worker finishes installing and nothing is waiting (first install)", () => {
-        expect(deriveSwState(idle, "installed", false)).toBe("current");
+        expect(deriveSwState(idle, "installed", false, false)).toBe("current");
     });
 
     it("is downloading when an installing event arrives before the registration shows it", () => {
-        expect(deriveSwState(idle, "installing", true)).toBe("downloading");
+        expect(deriveSwState(idle, "installing", true, true)).toBe("downloading");
+    });
+
+    it("is not downloading during a first install, with no worker active at load or now", () => {
+        expect(deriveSwState(installing, "check-resolved", true, false)).toBe("current");
+        expect(deriveSwState(installing, "redundant", true, false)).toBe("failed");
+        expect(deriveSwState(idle, "installing", true, false)).toBe("current");
+    });
+
+    it("is downloading when a worker became active after the page loaded without one", () => {
+        expect(deriveSwState(installingOverActive, "installing", true, false)).toBe("downloading");
     });
 });
 
 describe("applySwEvent", () => {
     it("records the check start time", () => {
-        const next = applySwEvent(initialSwUpdate(true), idle, "check-start", true, 1_000);
+        const next = applySwEvent(initialSwUpdate(true), idle, "check-start", true, 1_000, true);
         expect(next).toMatchObject({ state: "checking", checkStartedAt: 1_000 });
     });
 
@@ -108,40 +119,46 @@ describe("applySwEvent", () => {
             "check-resolved",
             true,
             2_000,
+            true,
         );
         expect(next).toEqual({ state: "current", checkStartedAt: 1_000, checkEndedAt: 2_000, fruitless: 1 });
     });
 
     it("counts each failed check, so the backoff grows", () => {
-        const first = applySwEvent(sw({ state: "checking" }), idle, "check-rejected", true, 1_000);
-        const second = applySwEvent(first, idle, "check-rejected", true, 2_000);
+        const first = applySwEvent(sw({ state: "checking" }), idle, "check-rejected", true, 1_000, true);
+        const second = applySwEvent(first, idle, "check-rejected", true, 2_000, true);
         expect(first).toMatchObject({ state: "failed", checkEndedAt: 1_000, fruitless: 1 });
         expect(second).toMatchObject({ state: "failed", checkEndedAt: 2_000, fruitless: 2 });
     });
 
     it("resets the fruitless count when a download starts", () => {
-        const next = applySwEvent(sw({ state: "failed", fruitless: 3 }), installing, "installing", true, 1_000);
+        const next = applySwEvent(sw({ state: "failed", fruitless: 3 }), installing, "installing", true, 1_000, true);
         expect(next).toMatchObject({ state: "downloading", fruitless: 0 });
     });
 
+    it("does not show a first install as a download", () => {
+        const next = applySwEvent(sw({ state: "checking" }), installing, "installing", true, 1_000, false);
+        expect(next.state).toBe("current");
+    });
+
     it("resets the fruitless count when a version is waiting", () => {
-        const next = applySwEvent(sw({ state: "downloading", fruitless: 2 }), waiting, "installed", true, 1_000);
+        const next = applySwEvent(sw({ state: "downloading", fruitless: 2 }), waiting, "installed", true, 1_000, true);
         expect(next).toMatchObject({ state: "waiting", fruitless: 0 });
     });
 
     it("does not count a check that is still running", () => {
-        const checking = applySwEvent(sw({ fruitless: 2 }), idle, "check-start", true, 1_000);
+        const checking = applySwEvent(sw({ fruitless: 2 }), idle, "check-start", true, 1_000, true);
         expect(checking).toMatchObject({ state: "checking", fruitless: 2 });
     });
 
     it("counts a download superseded by a newer worker as downloading, not failed", () => {
-        const superseded = applySwEvent(sw({ fruitless: 2 }), installing, "redundant", true, 1_000);
+        const superseded = applySwEvent(sw({ fruitless: 2 }), installing, "redundant", true, 1_000, true);
         expect(superseded).toMatchObject({ state: "downloading", fruitless: 0, checkEndedAt: null });
     });
 
     it("keeps the previous timestamps for states that end no check", () => {
         const prev = sw({ checkStartedAt: 500, checkEndedAt: 600, fruitless: 1 });
-        expect(applySwEvent(prev, installing, "installing", true, 1_000)).toMatchObject({
+        expect(applySwEvent(prev, installing, "installing", true, 1_000, true)).toMatchObject({
             state: "downloading",
             checkStartedAt: 500,
             checkEndedAt: 600,
@@ -150,11 +167,11 @@ describe("applySwEvent", () => {
 });
 
 describe("shouldReloadOnControllerChange", () => {
-    it("reloads when the page had a controller at load and is not reloading yet", () => {
+    it("reloads when a worker was active at load and the page is not reloading yet", () => {
         expect(shouldReloadOnControllerChange(true, false)).toBe(true);
     });
 
-    it("never reloads on the first install, when the page had no controller (AC7)", () => {
+    it("never reloads on the first install, when no worker was active at load (AC7)", () => {
         expect(shouldReloadOnControllerChange(false, false)).toBe(false);
     });
 

@@ -26,7 +26,7 @@ const shown = computed(() => displayedSwUpdate(sw.value, switchPending.value));
 const liveContext = ref<UpdateCheckContext>({ serverLive: false, liveAt: null, plainReloadBlocked: false });
 
 let registration: ServiceWorkerRegistration | null = null;
-let hadControllerAtLoad = false;
+let hadActiveAtLoad = false;
 let reloading = false;
 let interacted = false;
 let trackingInteraction = false;
@@ -34,7 +34,7 @@ let schedulerStarted = false;
 
 /** Records one event from the registration and derives the new state. */
 export function recordSwEvent(event: SwEvent): void {
-    sw.value = applySwEvent(sw.value, registration, event, hasController(), Date.now());
+    sw.value = applySwEvent(sw.value, registration, event, hasController(), Date.now(), hadActiveAtLoad);
 }
 
 /** Looks for a new worker now. Sets 'checking' first; a page with no registration has nothing to check. */
@@ -58,14 +58,21 @@ export function activateWaiting(): boolean {
     return true;
 }
 
-export function attachRegistration(reg: ServiceWorkerRegistration, controllerAtLoad: boolean): void {
-    registration = reg;
-    hadControllerAtLoad = controllerAtLoad;
+/**
+ * Records whether a worker was active when the page loaded. Called before the registration is read, so an install
+ * already running at load is judged against it (see deriveSwState).
+ */
+export function setActiveAtLoad(active: boolean): void {
+    hadActiveAtLoad = active;
 }
 
-/** Reloads on a controller change, at most once, and only when this page had a controller at load (AC7). */
+export function attachRegistration(reg: ServiceWorkerRegistration): void {
+    registration = reg;
+}
+
+/** Reloads on a controller change, at most once, and only when a worker was active at load (AC7). */
 export function handleControllerChange(reload: () => void): void {
-    if (!shouldReloadOnControllerChange(hadControllerAtLoad, reloading)) return;
+    if (!shouldReloadOnControllerChange(hadActiveAtLoad, reloading)) return;
     reloading = true;
     reload();
 }

@@ -60,7 +60,14 @@ export const useUpgrade = () => {
         }),
     );
     const actionState = computed(() => upgradeActionState(info.value, serverPhase.value));
-    const targetVersion = computed(() => pending.value?.targetVersion ?? info.value?.latest ?? null);
+    // Without a record of the upgrade, a waiting or downloading worker comes from the running server, so it names
+    // info.version. `latest` is the newest release, which may be past what is running: only the upgrade headline uses it.
+    const targetVersion = computed(
+        () =>
+            pending.value?.targetVersion ??
+            (phase.value === "upgrading" ? info.value?.latest : info.value?.version) ??
+            null,
+    );
 
     // Tells the service-worker scheduler when the upgrade went live or a plain reload was blocked, so it checks at once
     // or retries. Only the changes matter: the view re-derives every tick, and setUpdateContext ignores repeats.

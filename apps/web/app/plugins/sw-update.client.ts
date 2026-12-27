@@ -3,6 +3,7 @@ import {
     checkForUpdate,
     handleControllerChange,
     recordSwEvent,
+    setActiveAtLoad,
     startUpdateScheduler,
     switchToWaitingAtOpen,
     trackInteraction,
@@ -21,14 +22,15 @@ async function startServiceWorker(): Promise<void> {
         // No Cache Storage: the worker then waits for SKIP_WAITING like any other.
     }
     const container = navigator.serviceWorker;
-    const controllerAtLoad = container.controller !== null;
     container.addEventListener("controllerchange", () => handleControllerChange(() => window.location.reload()));
 
     // Read before registering: register() can resolve only after a download it started has finished. A worker waiting
     // then arrived after the page opened, so it follows the interaction rule (A4), not the at-open rule (A3). Watching
-    // from here also catches a download that began before this code ran.
+    // from here also catches a download that began before this code ran. An active worker, not a controller, is what
+    // the page updates from: a hard reload has an active worker but no controller.
     const existing = await container.getRegistration("/").catch(() => undefined);
     const waitingAtOpen = Boolean(existing?.waiting);
+    setActiveAtLoad(Boolean(existing?.active));
     if (existing) {
         existing.addEventListener("updatefound", () => watchInstalling(existing.installing));
         watchInstalling(existing.installing);
@@ -41,7 +43,7 @@ async function startServiceWorker(): Promise<void> {
         recordSwEvent("register-failed");
         return;
     }
-    attachRegistration(registration, controllerAtLoad);
+    attachRegistration(registration);
     if (!existing) registration.addEventListener("updatefound", () => watchInstalling(registration.installing));
     if (waitingAtOpen) switchToWaitingAtOpen();
     startUpdateScheduler();
